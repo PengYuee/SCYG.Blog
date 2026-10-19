@@ -39,6 +39,8 @@ class AgentRequestContext:
     content_scope: ContentScope = field(kw_only=True)
     public_budget: PublicAttemptBudget | None = None
     authorized_article_ids: set[int] = field(default_factory=set)
+    rag_source_versions: dict[int, int] = field(default_factory=dict)
+    search_max_results: int = 5
     scopes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:

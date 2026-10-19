@@ -125,6 +125,18 @@ func Test_ExactSchema_catalog(t *testing.T) {
 	if e != nil || n < 8 {
 		t.Fatalf("indexes %d %v", n, e)
 	}
+	assertArticleIndexSchema(t, d)
+}
+
+func assertArticleIndexSchema(t *testing.T, d isolatedDatabase) {
+	t.Helper()
+	var count int64
+	err := d.GORM().Raw(`SELECT count(*) FROM information_schema.columns
+WHERE table_schema='public' AND table_name='articles' AND column_name='indexed_version'
+AND data_type='bigint' AND is_nullable='NO' AND column_default='0'`).Scan(&count).Error
+	if err != nil || count != 1 {
+		t.Fatalf("indexed_version schema: count=%d error=%v", count, err)
+	}
 }
 
 func Test_DefaultUser_passwordHashAndIdempotentMigration(t *testing.T) {
@@ -303,4 +315,5 @@ func Test_InvalidMigration_dirty_force_recovery(t *testing.T) {
 	if e := d.GORM().Exec(`INSERT INTO recovery_proof (id) VALUES (42)`).Error; e != nil {
 		t.Fatal(e)
 	}
+	assertArticleIndexSchema(t, d)
 }

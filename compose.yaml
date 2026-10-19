@@ -17,7 +17,7 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: postgres:17.5@sha256:aadf2c0696f5ef357aa7a68da995137f0cf17bad0bf6e1f17de06ae5c769b302
+    image: pgvector/pgvector:0.8.1-pg17-bookworm@sha256:3e8b3adfd27b5707128f60956f62a793c3c9326ea8cfaf0eab7adccb5d700b21
     environment:
       POSTGRES_DB: scyg_agent
       POSTGRES_USER: postgres
@@ -82,6 +82,11 @@ services:
       SCYG_AGENT_GRPC_SHUTDOWN_TIMEOUT: 10s
       SCYG_PUBLIC_SEARCH_REDIS_URL: redis://redis:6379/0
       SCYG_PUBLIC_SEARCH_PREFIX: ${SCYG_PUBLIC_SEARCH_PREFIX:-scyg:production}
+      SCYG_ARTICLE_INDEX_ENABLED: ${SCYG_ARTICLE_INDEX_ENABLED:-false}
+      SCYG_ARTICLE_INDEX_STREAM: ${SCYG_ARTICLE_INDEX_STREAM:-scyg:article-index}
+      SCYG_ARTICLE_INDEX_DAILY_AT: ${SCYG_ARTICLE_INDEX_DAILY_AT:-03:00}
+      SCYG_ARTICLE_INDEX_PAGE_SIZE: ${SCYG_ARTICLE_INDEX_PAGE_SIZE:-100}
+      SCYG_ARTICLE_INDEX_PUBLISH_TIMEOUT: ${SCYG_ARTICLE_INDEX_PUBLISH_TIMEOUT:-5s}
     depends_on:
       blog-db:
         condition: service_healthy
@@ -154,6 +159,12 @@ services:
       SCYG_AGENT_REDIS_CONNECT_TIMEOUT_SECONDS: "5"
       SCYG_AGENT_REDIS_READ_TIMEOUT_SECONDS: "30"
       SCYG_AGENT_SHUTDOWN_SECONDS: "30"
+      SCYG_AGENT_EMBEDDING: ${SCYG_AGENT_EMBEDDING:-null}
+      SCYG_AGENT_ARTICLE_INDEX__ENABLED: ${SCYG_ARTICLE_INDEX_ENABLED:-false}
+      SCYG_AGENT_ARTICLE_INDEX__STREAM: ${SCYG_ARTICLE_INDEX_STREAM:-scyg:article-index}
+      SCYG_AGENT_ARTICLE_INDEX__GROUP: ${SCYG_ARTICLE_INDEX_GROUP:-article-index}
+      SCYG_AGENT_ARTICLE_INDEX__CONSUMER: ${SCYG_ARTICLE_INDEX_CONSUMER:-indexer-1}
+      SCYG_AGENT_ARTICLE_INDEX__COLLECTION: ${SCYG_ARTICLE_INDEX_COLLECTION:-articles}
     depends_on:
       agent-setup:
         condition: service_completed_successfully

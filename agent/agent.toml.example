@@ -46,6 +46,39 @@ execution_concurrency = 1
 lease_seconds = 60
 heartbeat_seconds = 15
 
+# Optional embeddings; uncomment the entire block when credentials are available.
+# dimensions validates the response locally; it is not sent to the Provider.
+# [embedding]
+# model = "BAAI/bge-m3"
+# base_url = "https://api.siliconflow.cn/v1"
+# api_key = "replace-me"
+# dimensions = 1024
+# timeout_seconds = 60
+
+# Enable on exactly one Agent replica. Reuses redis_url, Blog target and embedding.
+[article_index]
+enabled = false
+stream = "scyg:article-index"
+group = "article-index"
+consumer = "indexer-1"
+collection = "articles"
+chunk_size = 512
+chunk_overlap = 64
+process_timeout_seconds = 180
+reclaim_idle_seconds = 240
+read_block_ms = 1000
+
+# Search uses the same collection/fingerprint even when this replica does not consume.
+# These bound a single tool result; public attempt budgets remain shared with other tools.
+[rag_search]
+recall_chunks = 12
+max_candidates = 12
+max_results = 5
+snippets_per_article = 2
+snippet_max_chars = 800
+result_max_chars = 12000
+timeout_seconds = 30
+
 [models]
 protocol = "chat_completions"
 

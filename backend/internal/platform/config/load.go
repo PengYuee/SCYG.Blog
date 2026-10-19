@@ -27,6 +27,7 @@ type rawConfig struct {
 	ArticleImages rawArticleImages `mapstructure:"article_images"`
 	Agent         rawAgent         `mapstructure:"agent"`
 	PublicSearch  rawPublicSearch  `mapstructure:"public_search"`
+	ArticleIndex  rawArticleIndex  `mapstructure:"article_index"`
 }
 
 type rawApp struct {
@@ -96,6 +97,7 @@ func Load(options Options) (Config, error) {
 		"public_search.redis_url", "public_search.prefix", "public_search.timeout", "public_search.token_ttl", "public_search.query_max_chars", "public_search.max_results",
 		"public_search.search_rate", "public_search.search_burst", "public_search.session_rate", "public_search.session_burst", "public_search.read_rate", "public_search.read_burst",
 		"public_search.sse_connections", "public_search.lease_ttl", "public_search.lease_renew_interval",
+		"article_index.enabled", "article_index.stream", "article_index.daily_at", "article_index.page_size", "article_index.publish_timeout",
 	}
 	if !options.DisableEnvironment {
 		for _, key := range keys {
@@ -144,6 +146,8 @@ func setDefaults(instance *viper.Viper) {
 		"public_search.query_max_chars": 2000, "public_search.max_results": 5, "public_search.search_rate": 3, "public_search.search_burst": 1,
 		"public_search.session_rate": 10, "public_search.session_burst": 2, "public_search.read_rate": 60, "public_search.read_burst": 10,
 		"public_search.sse_connections": 2, "public_search.lease_ttl": "60s", "public_search.lease_renew_interval": "15s",
+		"article_index.enabled": false, "article_index.stream": "scyg:article-index", "article_index.daily_at": "03:00",
+		"article_index.page_size": 100, "article_index.publish_timeout": "5s",
 	}
 	for key, value := range defaults {
 		instance.SetDefault(key, value)

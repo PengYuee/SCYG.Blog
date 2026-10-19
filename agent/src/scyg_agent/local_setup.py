@@ -148,6 +148,7 @@ async def _prepare_database(
         autocommit=True,
     )
     try:
+        _ = await target.execute("CREATE EXTENSION IF NOT EXISTS vector")
         _ = await target.execute(
             sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
                 sql.Identifier(agent.database), sql.Identifier(agent.role)

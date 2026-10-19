@@ -9,6 +9,7 @@ class ReadToolName(StrEnum):
 
     SEARCH_ARTICLES = "search_articles"
     GET_ARTICLE = "get_article"
+    RAG_SEARCH_ARTICLES = "rag_search_articles"
 
 
 READ_TOOL_CATALOG: Final[tuple[ReadToolName, ...]] = tuple(ReadToolName)

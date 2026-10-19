@@ -11,11 +11,12 @@ import (
 
 // Service executes article commands and delegates persistence to the feature repository.
 type Service struct {
-	db         *gorm.DB
-	repo       *Repository
-	query      *Query
-	clock      Clock
-	authorizer content.Authorizer
+	db            *gorm.DB
+	repo          *Repository
+	query         *Query
+	clock         Clock
+	authorizer    content.Authorizer
+	indexNotifier IndexNotifier
 }
 
 // New constructs an article service with its query and repository collaborators.
@@ -87,6 +88,9 @@ func (service *Service) Create(ctx context.Context, input Create) (Result, error
 		}
 		return err
 	})
+	if err == nil {
+		service.NotifyCommitted(ctx, result)
+	}
 	return result, stable(err)
 }
 
@@ -157,6 +161,9 @@ func (service *Service) Revise(ctx context.Context, input Revise) (Result, error
 		}
 		return err
 	})
+	if err == nil {
+		service.NotifyCommitted(ctx, out)
+	}
 	return out, stable(err)
 }
 
@@ -217,6 +224,9 @@ func (service *Service) transition(ctx context.Context, idRaw int64, versionRaw 
 		out = result(value)
 		return nil
 	})
+	if err == nil {
+		service.NotifyCommitted(ctx, out)
+	}
 	return out, stable(err)
 }
 
@@ -229,6 +239,7 @@ func (service *Service) Delete(ctx context.Context, input Delete) error {
 	if err := authorize(service.authorizer, ctx, ActionDeleteArticle, "article", id.Int64()); err != nil {
 		return err
 	}
+	var deleted Result
 	err = service.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		repo := &Repository{db: tx}
 		value, err := repo.Find(ctx, id)
@@ -238,8 +249,15 @@ func (service *Service) Delete(ctx context.Context, input Delete) error {
 		if err := value.Delete(version, service.clock); err != nil {
 			return err
 		}
-		return repo.Save(ctx, value)
+		if err := repo.Save(ctx, value); err != nil {
+			return err
+		}
+		deleted = result(value)
+		return nil
 	})
+	if err == nil {
+		service.NotifyCommitted(ctx, deleted)
+	}
 	return stable(err)
 }
 

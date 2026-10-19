@@ -78,12 +78,77 @@ Compose 拓扑使用未跟踪的 `agent/.env` 为 PostgreSQL 初始化、setup �
 
 普通日志和错误详情不要主动拼接数据库密码、Provider API key 或 JWT；配置明文存储不等于把敏感值复制到日志。
 
+### Embedding 接口检查
+
+Embedding 使用独立的可选 `[embedding]` 配置，不复用聊天模型档位。没有该段时原有服务照常配置；启用时必须填写 `model`、`base_url`、`api_key`、正整数 `dimensions`，`timeout_seconds` 默认 60 秒。模板中的注释段需完整填写后再取消注释。
+
+安装后，在 `agent/` 目录运行：
+
+```powershell
+uv run --locked --no-sync python -m scyg_agent.embedding_check --preview
+uv run --locked --no-sync python -m scyg_agent.embedding_check --execute
+```
+
+默认和 `--preview` 只验证配置并预览请求数量、文本条数和期望维度，不调用 Provider；`--execute` 才向配置的 Provider 真实发送一次包含两段固定中文技术文本的请求。两者都不启动数据库、gRPC、Worker 或文章同步。执行通过 LlamaIndex 使用自定义模型，要求返回向量条数与输入一致、每条均为配置维度的有限数值；成功仅输出条数和维度。退出码 0 表示预览或执行通过，2 表示命令参数、配置缺失或无效，1 表示超时、Provider 或响应校验失败；预览成功不代表真实接口已验证。
+
+`dimensions` 用于本地响应校验，不发送给 Provider；例如 SiliconFlow `BAAI/bge-m3` 固定使用 1024 维。请求明确使用浮点编码、最多 32 条一批且关闭自动重试；整个调用受配置时限约束，退出时关闭 HTTP 客户端。普通 `--check` 不发送这个请求。
+
+这个命令只检查 Embedding，不验证向量库或文章同步；向量库使用下述独立入口。
+
+当前 LlamaIndex 的传递依赖 `nltk 3.10.3` 命中 [CVE-2026-81726](https://nvd.nist.gov/vuln/detail/CVE-2026-81726)，截至 2026-10-18 尚无公开修复版本。受影响的是 NLTK 模型文件读写的 pathsec 边界，当前远程 Embedding 适配器不使用这些 API；依赖审计仍会报告失败，未配置忽略规则。后续升级依赖时应重新核对该项。
+
+### pgvector 最小闭环
+
+向量存储使用 Agent 现有 `database_url` 和应用账号，依赖 `PGVectorStore 0.9.0`，不另设向量数据库 DSN。管理员初始化先启用 `vector` 扩展，Alembic revision `20261018_11` 再建立 `public.data_article_rag`。当前表固定为 1024 维，字段包含节点 ID、片段文本、JSONB 来源元数据及向量；节点 ID 唯一索引防重复，collection/article ID 索引用于限定数据和清理。变更维度需要迁移和重建，不在请求时自动修改表。
+
+配置的数据库完成 setup 后，在 `agent/` 目录运行：
+
+```powershell
+uv run --locked --no-sync python -m scyg_agent.pgvector_check --preview
+uv run --locked --no-sync python -m scyg_agent.pgvector_check --execute
+```
+
+默认及预览仅解析配置，不连接数据库或 Provider。执行会在随机 `check:` collection 内写入两篇固定中文样本共三个片段，重复替换一篇以检查幂等，检索并核对文章 ID、版本和标题，再重复删除并检查剩余结果，最后清理该 collection 的样本。成功路径至多发送五次小规模 Embedding 请求；不读取或修改 Blog 文章表。退出码 0 表示预览或执行成功，2 表示参数或配置错误，1 表示 Embedding、数据库、schema 或检索结果检查失败。仅预览通过不代表数据库已验收。
+
+清理一篇样本失败时仍尝试另一篇；存在原验证错误时保留原错误，并附上清理失败的 collection 和文章 ID，便于定向处理残留。拒绝连接等驱动原生错误同样转换为脱敏的存储错误，不输出连接串或原始异常正文。
+
+运行时通过明确注入且有界的同步/异步 SQLAlchemy 引擎使用 LlamaIndex，设置 `perform_setup=False`；缺少迁移或维度不符时失败，不由 SDK 建表。collection 只限定索引数据集，不能替代 Blog 内容授权。搜索 Recipe 已通过 `rag_search_articles` 使用该接口，工具的回源、预算和恢复边界见[公共搜索控制](public-search.md#语义检索与来源恢复)。
+
+同一文章的向量替换由索引消费者串行执行，先完成全部 Embedding，再删除该 collection 中旧片段并批量写入新片段。删除和新增分别提交，替换期间该文章可能暂时缺席；失败时不推进索引进度、不确认消息。按文章 ID 删除覆盖其全部片段，重复删除成功，不清空其他文章或 collection。
+
+### 真实文章索引同步
+
+Blog migration 6 为文章增加 `indexed_version`，初值 0。Blog 在文章外层事务提交后向专用 Redis Stream 投递十进制文本 `article_id`、`version`，正文不进入消息。投递失败不撤销已提交的文章，由启动时及每日差异补发修复；分页包含软删除，固定本轮 ID 上界。手工修复与自动任务共用同一补发入口：
+
+```powershell
+cd backend
+go run ./cmd/article-index-replay -config <Blog配置YAML>
+```
+
+启用 Blog `article_index.enabled`，并设置与 Agent 相同的 `article_index.stream`；默认 Stream 为 `scyg:article-index`，每日时间 `daily_at` 为 UTC `03:00`，页大小 100，单次投递时限 5 秒。Blog 复用 `public_search.redis_url`。命令只补发差异，不修改索引进度、不清空队列，也不自动执行数据库迁移。
+
+Agent 配置 `[embedding]` 后启用 `[article_index]`。默认组名 `article-index`、消费者 `indexer-1`、collection `articles`；片段大小 512 token、重叠 64 token。处理时限 180 秒，待确认回收闲置阈值 240 秒，后者必须大于前者。配置字段见 `agent/agent.toml.example`；两份 Compose 也接受可选的 `SCYG_AGENT_EMBEDDING` 完整 JSON，未配置时为 `null`，默认不开启索引。多副本时只启用一个索引消费者，普通 Run 并发不受影响。
+
+内部 `ArticleIndexSourceService` 提供当前文章回源及完成确认，不接用户主体、不注册为工具、不公开 HTTP。消费者按当前状态处理草稿、已发布和归档文章，保留 Markdown 章节与代码文本；明确软删除时只清理向量，普通 NotFound 不表示删除。顺序固定为回源、向量替换或删除、确认实际版本、XACK。确认只单调推进 `indexed_version`，不改文章业务版本和编辑时间；重复或迟到消息不重复堆积片段。
+
+失败消息留在 PEL，超过受控时限后由 `XAUTOCLAIM` 回收；单组队列在完成确认后，用同一 Redis 脚本先 XACK 再删除对应条目，避免确认与清理之间中断留下已确认条目。不设置无条件 MAXLEN 或过期。关机先停止消费并取消在途操作，未完成消息保持待确认。模型或切块参数变化不能靠文章版本发现，需要先停消费者，再安排明确的索引重建；正常确认入口不提供进度重置。
+
+### 搜索工具配置
+
+配置 Embedding 后，生产 Runner 打开只读查询所需的向量资源并注入现有 Tool Gateway；查询复用 `[article_index].collection` 和切块配置指纹，即使本副本的索引消费开关关闭也可检索。没有 Embedding 配置时，工具返回明确的 `unavailable`，原有搜索继续可用；查询工具不会启动另一个索引消费者。
+
+`[rag_search]` 的召回片段数、候选文章数、返回文章数、每篇片段数、片段长度、序列化结果长度及超时均为服务端上限，默认值与可配置范围以[模板](../../../agent/agent.toml.example)及[类型定义](../../../agent/src/scyg_agent/rag_search_settings.py)为准。模型不能指定状态、身份、collection 或模型配置。新增或调整私有配置后，按本页安装步骤刷新非 editable 包，再执行 `--check` 和真实搜索验收；只修改模板不代表运行容器已经加载。
+
 ## 数据库、迁移和 checkpoint
 
-一个 `scyg_agent` 应用角色连接 `scyg_agent` 数据库，同时访问 Agent truth 和 `langgraph` checkpoint schema。已有本机 PostgreSQL 时，先完成非 editable 安装，再在 `agent/` 目录执行 `uv run --locked --no-sync scyg-agent setup`；命令从 `database_url` 推导默认管理员地址，提示输入管理员密码，创建或同步应用角色、执行包内 Alembic 并初始化 checkpoint。管理员地址不同时使用 `--admin-url "postgresql://<admin>@<host>:<port>/postgres"`。
+Agent truth、向量投影和 `langgraph` checkpoint 共用 `database_url` 指定的数据库、应用账号和 DSN。`scyg_agent` 是配置模板的默认应用角色名，不是长期运行服务必须使用的用户名。
+
+`uv run --locked --no-sync scyg-agent setup` 用于采用默认 `scyg_agent` 角色的首次初始化流程，失败后可按同一配置重试，不是已有环境的通用升级入口。原生 PostgreSQL 需先安装匹配版本的 pgvector 扩展文件，再从 `agent/` 执行该命令；它从 `database_url` 推导默认管理员地址，提示输入管理员密码，按固定的默认角色准备账号和扩展、执行包内 Alembic 并初始化 checkpoint。管理员地址不同时使用 `--admin-url "postgresql://<admin>@<host>:<port>/postgres"`；扩展安装失败会停止，不要求应用账号具有超级用户权限。
+
+已初始化或使用自定义、共用账号的环境沿用现有 DSN，不为启用 RAG 重跑 `setup` 或角色准备，也不能通过改初始化脚本的角色常量来套用该流程。需要升级时，仅执行该环境实际需要的向上迁移及 checkpoint 初始化或升级；不重建业务库。具体环境的地址、账号和 schema 版本由环境记录维护，不作为通用首次初始化步骤。
 
 长期运行的 `uv run --locked --no-sync scyg-agent run` 不持有管理员凭据，也不自动迁移。Compose 通过一次性 `agent-setup` 使用同一个 DSN 完成初始化。checkpoint 库升级、LangGraph 升级或 schema 变更仍应先确认兼容性；checkpoint 不兼容时 readiness 必须失败，不能删除 checkpoint 或把它当作 SSE 事件日志。
 
 ## 交付边界
 
-当前装配 Recipe AgentRunner、Redis 流及公共控制、health-only HTTP、五 RPC AgentControl、三类写作 HITL 和租约 Worker。Blog 提供四作者能力、两个匿名入口及共同 Run 生命周期，并有八 RPC BlogContent。前端流程见 [AI 使用说明](../frontend/ai.md)。内部 gRPC 仅限回环或隔离网络；网络可达者可代填可信主体和范围，不能公开端口，浏览器 owner 和 Blog 内容授权保持服务端校验。
+当前装配 Recipe AgentRunner、Redis 流及公共控制、health-only HTTP、五 RPC AgentControl、三类写作 HITL、租约 Worker 和可选的独立文章索引消费者。Blog 提供四作者能力、两个匿名入口及共同 Run 生命周期，并有八 RPC BlogContent 和独立的两 RPC ArticleIndexSourceService。搜索 Recipe 包含语义片段检索、原有关键词搜索和全文读取。前端流程见 [AI 使用说明](../frontend/ai.md)。内部 gRPC 仅限回环或隔离网络；网络可达者可代填可信主体和范围，不能公开端口，浏览器 owner 和 Blog 内容授权保持服务端校验。

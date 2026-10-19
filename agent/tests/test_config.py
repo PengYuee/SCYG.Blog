@@ -96,6 +96,68 @@ def test_settings_redact_secrets_from_repr_and_serialization(configured_environm
         assert "database-secret" not in rendered
 
 
+def test_embedding_configuration_is_optional(configured_environment: None) -> None:
+    assert configured_environment is None
+    settings = load_settings()
+    assert settings.embedding is None
+
+
+def test_embedding_toml_overrides_environment_and_redacts_credentials(
+    configured_environment: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    assert configured_environment is None
+    monkeypatch.setenv("SCYG_AGENT_EMBEDDING__MODEL", "environment-model")
+    monkeypatch.setenv("SCYG_AGENT_EMBEDDING__DIMENSIONS", "768")
+    monkeypatch.setenv("SCYG_AGENT_EMBEDDING__TIMEOUT_SECONDS", "25")
+    config_file = tmp_path / "agent.toml"
+    _ = config_file.write_text(
+        """[embedding]
+model = "BAAI/bge-m3"
+base_url = "https://embedding.example/v1"
+api_key = "embedding-secret"
+dimensions = 1024
+""",
+        encoding="utf-8",
+    )
+    settings = load_settings(config_file)
+    embedding = settings.embedding
+    assert embedding is not None
+    assert embedding.model == "BAAI/bge-m3"
+    assert embedding.dimensions == 1024
+    assert embedding.timeout_seconds == 25
+    assert embedding.base_url.unicode_string() == "https://embedding.example/v1"
+    for rendered in (repr(settings), settings.model_dump_json()):
+        assert "embedding-secret" not in rendered
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("MODEL", ""),
+        ("MODEL", "   "),
+        ("BASE_URL", "not-a-url"),
+        ("API_KEY", ""),
+        ("DIMENSIONS", "0"),
+        ("TIMEOUT_SECONDS", "0"),
+        ("UNKNOWN", "unsupported"),
+    ],
+)
+def test_embedding_rejects_invalid_configuration(
+    configured_environment: None, monkeypatch: pytest.MonkeyPatch, field: str, value: str
+) -> None:
+    assert configured_environment is None
+    for name, setting in {
+        "MODEL": "BAAI/bge-m3",
+        "BASE_URL": "https://embedding.example/v1",
+        "API_KEY": "embedding-secret",
+        "DIMENSIONS": "1024",
+    }.items():
+        monkeypatch.setenv(f"SCYG_AGENT_EMBEDDING__{name}", setting)
+    monkeypatch.setenv(f"SCYG_AGENT_EMBEDDING__{field}", value)
+    with pytest.raises(ValidationError):
+        _ = load_settings()
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [

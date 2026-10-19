@@ -4,9 +4,11 @@ import hashlib
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict
+from datetime import UTC, datetime
 from typing import Annotated, ClassVar, Protocol, cast, override
 from uuid import uuid4
 
+import anyio
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import AgentState
 from langchain_core.messages import ToolMessage
@@ -32,11 +34,19 @@ from scyg_agent.adapters.blog_grpc.contracts import (
     SearchArticles,
     SearchSucceeded,
 )
+from scyg_agent.adapters.blog_grpc.contracts import FailureKind as BlogFailureKind
+from scyg_agent.adapters.embedding import EmbeddingError
+from scyg_agent.adapters.vector_store import VectorStoreError
 from scyg_agent.domain.runs import ContentScope, RunId, ToolCallId, UserId
 from scyg_agent.domain.runs.errors import InvalidIdentifierError
+from scyg_agent.rag_search_settings import RagSearchSettings
 
 from .context import AgentRequestContext, Quality
-from .public_policy import READ_CHARACTER_LIMIT, PolicyLimitError
+from .contracts import Capability
+from .execution import ExecutionLeaseLostError
+from .public_policy import EXECUTION_TIME_LIMIT, READ_CHARACTER_LIMIT, PolicyLimitError
+from .rag_search import RagSearch
+from .rag_sources import RagSourceInvalidatedError
 from .recipes import AgentRecipe, RecipeRegistry
 from .tool_catalog import READ_TOOL_CATALOG, ReadToolName
 
@@ -142,6 +152,16 @@ class _ArticleArgs(BaseModel):
     article_id: Annotated[int, Field(ge=1, le=_MAX_RESOURCE_ID)]
 
 
+class _RagArgs(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", strict=True, frozen=True)
+    query: Annotated[str, Field(min_length=1, max_length=500, pattern=r"\S")]
+    max_results: Annotated[int, Field(ge=1, le=20)] = 5
+
+
+class _RagRuntimeArgs(_RagArgs):
+    runtime: Annotated[object, InjectedToolArg]
+
+
 class _SearchRuntimeArgs(_SearchArgs):
     # SDK validates the post-injection mapping. Keep the trusted collaborator
     # opaque here; _authorize checks the actual ToolRuntime and server context.
@@ -157,6 +177,8 @@ def _schema(name: str) -> type[BaseModel]:
         return _SearchArgs
     if name == ReadToolName.GET_ARTICLE:
         return _ArticleArgs
+    if name == ReadToolName.RAG_SEARCH_ARTICLES:
+        return _RagArgs
     raise ToolAccessDeniedError
 
 
@@ -191,13 +213,16 @@ class _ReadAuthorization(AgentMiddleware[AgentState[object], AgentRequestContext
         result = await handler(request)
         if (
             isinstance(context, AgentRequestContext)
-            and context.public_budget is not None
+            and (context.public_budget is not None or context.capability is Capability.SEARCH)
             and isinstance(result, ToolMessage)
         ):
             return Command(
                 update={
                     "messages": [result],
                     "authorized_article_ids": sorted(context.authorized_article_ids),
+                    "rag_source_versions": {
+                        str(key): value for key, value in context.rag_source_versions.items()
+                    },
                 }
             )
         return result
@@ -209,12 +234,25 @@ class BlogReadGateway:
     _client: BlogReadClient
     _registry: RecipeRegistry
     _tools: dict[ReadToolName, BaseTool]
+    _rag: RagSearch | None
+    _rag_settings: RagSearchSettings
     middleware: AgentMiddleware[AgentState[object], AgentRequestContext, object]
 
-    def __init__(self, client: BlogReadClient, registry: RecipeRegistry) -> None:
+    def __init__(
+        self,
+        client: BlogReadClient,
+        registry: RecipeRegistry,
+        rag: RagSearch | None = None,
+        *,
+        rag_settings: RagSearchSettings | None = None,
+    ) -> None:
         """构造固定只读工具, 不接管 Blog 客户端生命周期."""
         self._client = client
         self._registry = registry
+        self._rag = rag
+        self._rag_settings = (
+            rag.settings if rag is not None else (rag_settings or RagSearchSettings())
+        )
 
         async def search_articles(
             runtime: ToolRuntime[AgentRequestContext, object], **arguments: object
@@ -267,6 +305,16 @@ class BlogReadGateway:
             return payload
 
         self._tools = {
+            ReadToolName.RAG_SEARCH_ARTICLES: _ReadTool.from_function(
+                coroutine=self._rag_search_articles,
+                name=ReadToolName.RAG_SEARCH_ARTICLES.value,
+                description=(
+                    "Find authorized passages by semantic meaning. Use for natural-language "
+                    "questions about article content; returns current versions, sections and "
+                    "bounded excerpts, not full articles. unavailable is not a no-match result."
+                ),
+                args_schema=_RagRuntimeArgs,
+            ),
             ReadToolName.SEARCH_ARTICLES: _ReadTool.from_function(
                 coroutine=search_articles,
                 name=ReadToolName.SEARCH_ARTICLES.value,
@@ -283,6 +331,72 @@ class BlogReadGateway:
             ),
         }
         self.middleware = _ReadAuthorization(self)
+
+    async def _rag_search_articles(
+        self, query: str, runtime: ToolRuntime[AgentRequestContext, object], max_results: int = 5
+    ) -> dict[str, object]:
+        context = self._authorize(ReadToolName.RAG_SEARCH_ARTICLES, runtime)
+        args = _RagArgs(query=query, max_results=max_results)
+        budget = context.public_budget
+        if budget is not None:
+            budget.reserve_tool()
+        timeout = float(self._rag_settings.timeout_seconds)
+        if budget is not None:
+            timeout = min(timeout, (budget.deadline - datetime.now(UTC)).total_seconds())
+        try:
+            with anyio.fail_after(max(0, timeout)):
+                rag = self._rag
+                if rag is not None:
+
+                    async def read(article_id: int) -> ArticleResult | None:
+                        return await self._rag_candidate(context, runtime, article_id)
+
+                    try:
+                        return await rag.search(args.query, args.max_results, context, read)
+                    except (EmbeddingError, VectorStoreError, BlogToolFailureError):
+                        if budget is not None:
+                            budget.check_deadline()
+                return await self._rag_unavailable(context, args.query)
+        except TimeoutError:
+            raise PolicyLimitError(EXECUTION_TIME_LIMIT) from None
+
+    async def _rag_unavailable(self, context: AgentRequestContext, query: str) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "query": query,
+            "status": "unavailable",
+            "message": "Article semantic retrieval is unavailable; other read tools remain usable.",
+            "articles": [],
+        }
+        if len(json.dumps(payload, ensure_ascii=False)) > self._rag_settings.result_max_chars:
+            raise PolicyLimitError(READ_CHARACTER_LIMIT)
+
+        async def unavailable_result() -> dict[str, object]:
+            if context.public_budget is not None:
+                context.public_budget.authorize_result(payload)
+            return payload
+
+        return await context.execution_guard.dispatch(unavailable_result)
+
+    async def _rag_candidate(
+        self,
+        context: AgentRequestContext,
+        runtime: ToolRuntime[AgentRequestContext, object],
+        article_id: int,
+    ) -> ArticleResult | None:
+        command = GetArticle(
+            self._identity(context, runtime),
+            BlogUserId(context.owner_user_id.value),
+            ArticleId(article_id),
+            content_scope=context.content_scope,
+        )
+        result = await self._dispatch(
+            ReadToolName.GET_ARTICLE, command, context, allow_unreadable=True
+        )
+        if isinstance(result, BlogFailure):
+            return None
+        if not isinstance(result, ArticleSucceeded):
+            raise BlogToolFailureError(retryable=False)
+        return result.article
 
     def tools_for(self, recipe: AgentRecipe) -> tuple[BaseTool, ...]:
         """只接受注册表拥有的 Recipe 实例, 模型不能扩充目录."""
@@ -475,6 +589,35 @@ class BlogReadGateway:
                 raise ToolAccessDeniedError
         context.authorized_article_ids.update(article_ids)
 
+    async def reauthorize_rag_sources(
+        self, context: AgentRequestContext, versions: dict[int, int]
+    ) -> None:
+        """Reject restored semantic evidence whose current Blog source has changed."""
+        self._fixed_context(context, ReadToolName.RAG_SEARCH_ARTICLES)
+        for article_id, version in versions.items():
+            command = GetArticle(
+                self._fixed_identity(context, f"rag-checkpoint:{article_id}"),
+                BlogUserId(context.owner_user_id.value),
+                ArticleId(article_id),
+                content_scope=context.content_scope,
+            )
+            result = await self._dispatch(
+                ReadToolName.GET_ARTICLE, command, context, allow_unreadable=True
+            )
+            if (
+                not isinstance(result, ArticleSucceeded)
+                or result.article.article_id != article_id
+                or result.article.version != version
+                or result.article.status not in {1, 2, 3}
+                or (
+                    context.content_scope is ContentScope.PUBLIC
+                    and result.article.status != _PUBLISHED_ARTICLE_STATUS
+                )
+            ):
+                raise RagSourceInvalidatedError
+        context.authorized_article_ids.update(versions)
+        context.rag_source_versions.update(versions)
+
     @staticmethod
     def _identity(
         context: AgentRequestContext, runtime: ToolRuntime[AgentRequestContext, object]
@@ -504,7 +647,12 @@ class BlogReadGateway:
         return await self._dispatch(name, command, context)
 
     async def _dispatch(
-        self, name: ReadToolName, command: BlogCommand, context: AgentRequestContext
+        self,
+        name: ReadToolName,
+        command: BlogCommand,
+        context: AgentRequestContext,
+        *,
+        allow_unreadable: bool = False,
     ) -> BlogResult:
         """Keep every read, including visibility checks, under deadline and lease."""
         if context.public_budget is not None:
@@ -513,7 +661,7 @@ class BlogReadGateway:
             result = await self._client.invoke(
                 name.value, "v1", command, dispatch=context.execution_guard.dispatch
             )
-        except PolicyLimitError:
+        except (PolicyLimitError, ExecutionLeaseLostError):
             raise
         except (TimeoutError, OSError):
             raise BlogToolFailureError(retryable=True) from None
@@ -522,5 +670,10 @@ class BlogReadGateway:
         if context.public_budget is not None:
             context.public_budget.check_deadline()
         if isinstance(result, BlogFailure):
+            if allow_unreadable and result.kind in {
+                BlogFailureKind.NOT_FOUND,
+                BlogFailureKind.AUTHORIZATION,
+            }:
+                return result
             raise BlogToolFailureError(retryable=result.retryable)
         return result

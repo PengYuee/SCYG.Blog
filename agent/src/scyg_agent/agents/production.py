@@ -54,6 +54,12 @@ from .contracts import (
 from .execution import PostgreSQLExecutionDispatch
 from .input import AgentInputSnapshot, InvalidAgentInputError, decode_agent_input
 from .public_policy import PolicyLimitError, PublicAttemptBudget
+from .rag_sources import (
+    MAX_RAG_SOURCES,
+    RagSourceInvalidatedError,
+    decode_rag_source_versions,
+    merge_rag_source_versions,
+)
 from .recipes import AgentRecipe, RecipeRegistry, default_recipe_registry
 from .runner import (
     AgentFailed,
@@ -76,6 +82,7 @@ if TYPE_CHECKING:
     from scyg_agent.domain.runs.input import RunInputSource
     from scyg_agent.domain.runs.repository_values import RunLease
 
+    from .rag_search import RagSearch
     from .tool_gateway import BlogReadClient
 
 
@@ -278,7 +285,10 @@ class LangChainAgentRunner(AgentRunner):
         if isinstance(persisted, MissingRunInput):
             return _failure(FailureKind.VALIDATION, "Agent Run 输入无效")
         snapshot = decode_agent_input(persisted, self._registry)
-        raw = await self._invoke(self._graph_for(snapshot), snapshot, run, execution_guard)
+        try:
+            raw = await self._invoke(self._graph_for(snapshot), snapshot, run, execution_guard)
+        except RagSourceInvalidatedError:
+            return _failure(FailureKind.FORBIDDEN, "Agent RAG 来源已失效")
         waiting = _approval_interrupt(raw)
         if waiting is not None:
             return AgentWaitingForApproval(waiting)
@@ -351,6 +361,9 @@ class LangChainAgentRunner(AgentRunner):
             execution_guard=execution_guard,
             content_scope=run.content_scope,
             public_budget=budget,
+            search_max_results=snapshot.value.max_results
+            if isinstance(snapshot.value, SearchInput)
+            else 5,
         )
         graph_input: object = {"messages": [{"role": "user", "content": message}]}
         preparation = isinstance(snapshot.value, WritingInput) and (
@@ -369,26 +382,42 @@ class LangChainAgentRunner(AgentRunner):
             context.public_budget.check_deadline()
             config["recursion_limit"] = self._public_search.graph_recursion_limit
         state = await graph.aget_state(config)
-        checkpoint_values = cast("object", state.values)
-        prior_sources: set[int] = set()
-        if context.public_budget is not None and isinstance(checkpoint_values, Mapping):
-            prior_sources = _authorized_sources(
-                cast("Mapping[str, object]", checkpoint_values),
-                context.public_budget.settings.max_read_chars_per_attempt,
-            )
+        prior_sources, prior_rag_versions = _checkpoint_sources(
+            cast("object", state.values), context
+        )
         graph_input, waiting = await self._checkpoint_input(graph_input, state, run)
         if waiting is not None:
             return waiting
         await execution_guard.check()
-        if prior_sources:
-            if self._gateway is None:
-                raise InvalidCapabilityOutputError
-            await self._gateway.reauthorize_sources(context, prior_sources)
+        await self._reauthorize_checkpoint_sources(context, prior_sources, prior_rag_versions)
         raw = await graph.ainvoke(graph_input, config, context=context)
         if context.public_budget is not None:
             context.public_budget.check_deadline()
             _validate_public_output(raw, snapshot.recipe, context, self._public_search)
+        elif snapshot.capability is Capability.SEARCH:
+            output = _structured_output(raw, snapshot.recipe)
+            if not isinstance(output, SearchResponse) or any(
+                article.article_id not in context.authorized_article_ids
+                for article in output.articles
+            ):
+                raise InvalidCapabilityOutputError
         return raw
+
+    async def _reauthorize_checkpoint_sources(
+        self, context: AgentRequestContext, sources: set[int], versions: dict[int, int]
+    ) -> None:
+        """Recheck historical evidence without charging a new model-visible read."""
+        public_sources = sources - versions.keys()
+        if public_sources and context.public_budget is not None:
+            if self._gateway is None:
+                raise InvalidCapabilityOutputError
+            await self._gateway.reauthorize_sources(context, public_sources)
+        if versions:
+            if self._gateway is None:
+                raise RagSourceInvalidatedError
+            await self._gateway.reauthorize_rag_sources(context, versions)
+            context.rag_source_versions.update(versions)
+        context.authorized_article_ids.update(sources)
 
     async def _checkpoint_input(
         self, graph_input: object, state: StateSnapshot, run: Run
@@ -487,9 +516,10 @@ def _merge_source_ids(previous: list[int], current: list[int]) -> list[int]:
 
 
 class PublicAgentState(AgentState[object], total=False):
-    """Persist only successfully authorized public source identities."""
+    """Persist successfully authorized public identities and RAG source versions."""
 
     authorized_article_ids: Annotated[list[int], _merge_source_ids]
+    rag_source_versions: Annotated[dict[str, int], merge_rag_source_versions]
 
 
 class PublicModelPolicy(AgentMiddleware[AgentState[object], AgentRequestContext, object]):
@@ -501,15 +531,31 @@ class PublicModelPolicy(AgentMiddleware[AgentState[object], AgentRequestContext,
     async def abefore_model(
         self, state: AgentState[object], runtime: Runtime[AgentRequestContext]
     ) -> dict[str, object] | None:
-        if runtime.context.public_budget is None:
+        context = runtime.context
+        versions = merge_rag_source_versions(
+            cast("dict[str, int]", state.get("rag_source_versions", {})),
+            {
+                str(article_id): version
+                for article_id, version in context.rag_source_versions.items()
+            },
+        )
+        if (
+            context.public_budget is None
+            and context.capability is not Capability.SEARCH
+            and not versions
+        ):
             return None
         ids = (
             _authorized_sources(
-                state, runtime.context.public_budget.settings.max_read_chars_per_attempt
+                state,
+                context.public_budget.settings.max_read_chars_per_attempt
+                if context.public_budget is not None
+                else MAX_RAG_SOURCES,
             )
-            | runtime.context.authorized_article_ids
+            | context.authorized_article_ids
         )
-        return {"authorized_article_ids": sorted(ids)}
+        _ = decode_rag_source_versions(versions, authorized_article_ids=ids)
+        return {"authorized_article_ids": sorted(ids), "rag_source_versions": versions}
 
     @override
     async def aafter_agent(
@@ -555,6 +601,9 @@ class PublicModelPolicy(AgentMiddleware[AgentState[object], AgentRequestContext,
                     content=(
                         "Search only published public Blog articles "
                         "using the registered read tools. "
+                        "Use semantic RAG search for meaning-based questions, keyword search "
+                        "for exact terms and metadata filters, and the full article read tool "
+                        "when retrieved excerpts need more context. "
                         "Never request or disclose drafts, archived, deleted or private content. "
                         "Cite only successfully authorized sources from this run, at most "
                         f"{self.settings.public_search.max_results} articles. "
@@ -591,6 +640,30 @@ def _authorized_sources(state: Mapping[str, object], max_ids: int) -> set[int]:
             raise InvalidCapabilityOutputError
         sources.add(article_id)
     return sources
+
+
+def _checkpoint_sources(
+    value: object, context: AgentRequestContext
+) -> tuple[set[int], dict[int, int]]:
+    """Validate persisted source identities before any checkpoint can resume."""
+    if not isinstance(value, Mapping):
+        return set(), {}
+    state = cast("Mapping[str, object]", value)
+    versions = (
+        decode_rag_source_versions(state.get("rag_source_versions", {}))
+        if context.capability is Capability.SEARCH
+        else {}
+    )
+    sources: set[int] = set()
+    if context.public_budget is not None:
+        sources = _authorized_sources(
+            state, context.public_budget.settings.max_read_chars_per_attempt
+        )
+    elif context.capability is Capability.SEARCH:
+        sources = _authorized_sources(state, MAX_RAG_SOURCES)
+    if not versions.keys() <= sources:
+        raise RagSourceInvalidatedError
+    return sources, versions
 
 
 def _validate_public_output(
@@ -839,10 +912,12 @@ async def create_langchain_agent_runner(
     sessions: async_sessionmaker[AsyncSession],
     checkpoints: CheckpointStore,
     blog: BlogReadClient,
+    *,
+    rag: RagSearch | None = None,
 ) -> LangChainAgentRunner:
     """Construct all four structured Agents against the shared checkpoint pool."""
     registry = default_recipe_registry()
-    gateway = BlogReadGateway(blog, registry)
+    gateway = BlogReadGateway(blog, registry, rag, rag_settings=settings.rag_search)
     models = _create_models(settings)
     try:
         async with checkpoints.saver() as saver:

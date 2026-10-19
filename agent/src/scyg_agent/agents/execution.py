@@ -1,9 +1,11 @@
-"""Fence synchronous RPC start factories with the authoritative Run row lock."""
+"""Start RPCs and asynchronous SDK operations inside the authoritative lease fence."""
 
+import asyncio  # noqa: RUF100  # noqa: ANYIO_OK - 收敛已在租约锁内启动的 SDK Task。
 from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime
 from typing import Protocol
 
+import anyio
 from grpc import aio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -77,9 +79,14 @@ class PostgreSQLExecutionDispatch:
                 pending = call
             committed = True
         finally:
-            if not committed:
+            if not committed and pending is not None:
+                operation = pending
                 if isinstance(pending, Coroutine):
                     pending.close()
+                elif isinstance(pending, asyncio.Task):
+                    _ = pending.cancel()
+                    with anyio.CancelScope(shield=True):
+                        _ = await asyncio.gather(operation, return_exceptions=True)
                 elif isinstance(pending, aio.Call):
                     # Production starters return grpc.aio Calls, whose cancel is synchronous.
                     _ = pending.cancel()

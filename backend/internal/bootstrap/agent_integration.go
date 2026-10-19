@@ -54,6 +54,10 @@ func newAgentIntegration(cfg config.Agent, db Database, articles *article.Servic
 	if err != nil {
 		return nil, nil, errors.Join(err, client.Close())
 	}
+	if err := blogcontent.RegisterArticleIndexSource(server, articles); err != nil {
+		return nil, nil, errors.Join(err, client.Close())
+	}
+	healthServer.SetServingStatus(blogpb.ArticleIndexSourceService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_NOT_SERVING)
 	healthServer.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
 	return &agentIntegration{client: client, server: server, health: healthServer, listen: cfg.BlogContentListen()}, ledger, nil
 }
@@ -111,4 +115,5 @@ func (c combinedCleanup) CleanupArticleImages(ctx context.Context) error {
 func (a *agentIntegration) activate() {
 	a.health.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 	a.health.SetServingStatus(blogpb.BlogContentService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)
+	a.health.SetServingStatus(blogpb.ArticleIndexSourceService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)
 }

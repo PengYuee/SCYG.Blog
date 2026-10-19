@@ -24,7 +24,19 @@ Blog 管理作者登录 JWT 和独立用途的匿名搜索凭证。Agent 不承�
 
 根拓扑先以一次性 `blog-setup` 和 `agent-setup` 完成各自数据库初始化，两个任务成功后才启动对应常驻服务。Blog 初始化复用镜像内 `/migrate -config= up`；重复启动应用尚未完成的迁移，不清除已有业务数据。Blog 常驻进程仍只检查迁移版本，不自动修改 schema。
 
+Agent PostgreSQL 服务使用固定 digest 的 PostgreSQL 17 / pgvector 0.8.1 镜像；Blog 数据库镜像保持独立。已有 PostgreSQL 17 卷继续保留，不用 `down --volumes` 升级。`agent-setup` 使用管理员连接在目标数据库幂等启用 `vector`，再由原有应用账号执行迁移，建立 1024 维向量投影；不能只依赖首次空卷初始化 SQL，也不在常驻进程中建扩展或表。
+
+本机原生 PostgreSQL 需有匹配版本的 pgvector 扩展文件，缺少时 setup 会失败；安装文件、管理员准备、迁移和实际检索是不同检查。向量库最小验收入口与数据清理范围见[开发指南](development.md#pgvector-最小闭环)。文章索引同步是独立可选组件，需先升级 Blog 至 migration 6，并配置 Embedding 和两侧相同的专用 Stream；搜索 Recipe 通过只读 RAG 工具使用已完成片段，查询与索引消费开关分离，见[搜索工具配置](development.md#搜索工具配置)。
+
 公共搜索启用前，核对所有副本的输入限制、环境前缀及租约配置。根 Redis 使用 AOF、持久卷和 noeviction；额度及名额没有本地无限放行兜底。升级到当前 Run 内容范围和执行截止时间迁移后再启动；既有 Run 回填 author，不删除业务数据。配置与故障操作详情见 [公共搜索控制](public-search.md)。
+
+## 文章同步与补发
+
+Blog 和 Agent 的索引开关默认关闭。启用前核对 Blog schema 版本、Agent 向量表、真实 Embedding 配置、内部回源地址以及两侧 Stream 名称；配置与手工补发命令见[开发指南](development.md#真实文章索引同步)。已初始化且使用自定义数据库身份的环境，只执行所需向上迁移，不为启用索引重跑首次角色准备或 `setup`。
+
+Blog 启动即补发尚未完成的版本，此后每天按 UTC 配置时刻补发，包含软删除。常规保存成功但索引尚未更新时，先检查文章 `version` 与 `indexed_version`、Blog 投递日志和 Redis PEL；恢复依赖后可运行同一个手工补发入口，不需要修改正文或业务版本来触发。确认只表示向量处理已经完成，投递成功不表示已可检索。
+
+只允许一个 Agent 实例启用索引消费者。失败消息不会提前确认，闲置超过回收阈值后重试；正常关闭会取消在途任务并保留 PEL。索引组件终止时 readiness 会失败，应恢复依赖并正常重启，不清空 Stream、PEL 或业务表来消除告警。模型或切块参数变化时先停止消费者，另行安排受控重建，不能仅改配置后继续使用旧进度。
 
 ## SSE 重连与流过期
 
@@ -34,7 +46,7 @@ Blog 管理作者登录 JWT 和独立用途的匿名搜索凭证。Agent 不承�
 
 ## 租约恢复和受控关闭
 
-Worker 的租约围栏归 Agent truth 数据库所有，失去 lease 的 Worker 不能提交终态。Tool 成功账本仅在已有 `rpc_started_at` 标记时将恢复结果视为未知；当前生产读取 Gateway 使用 Run dispatcher，事务退出异常会取消已创建的本地 gRPC Call，但不能据此断言远端未执行或自动重放外部写入。
+Worker 的租约围栏归 Agent truth 数据库所有，失去 lease 的 Worker 不能提交终态。Tool 成功账本仅在已有 `rpc_started_at` 标记时将恢复结果视为未知。生产读取 Gateway 使用 Run dispatcher：gRPC Call 和异步检索操作都在持有 Run 行锁时启动，释放事务后再等待结果；事务退出异常会取消已启动操作并收敛协程清理，但不能据此断言远端未执行或自动重放外部写入。
 
 正常关闭让进程在预算内 drain。杀进程、等待 lease 过期并由替代进程恢复，只用于隔离的真实拓扑演练；必须验证旧 lease 提交被拒绝，不能用源码存在来声明恢复已通过。
 

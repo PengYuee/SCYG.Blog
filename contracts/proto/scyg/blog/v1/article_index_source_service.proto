@@ -1,0 +1,53 @@
+syntax = "proto3";
+
+package scyg.blog.v1;
+
+import "buf/validate/validate.proto";
+import "scyg/blog/v1/common.proto";
+
+// ArticleIndexSourceService is restricted to the existing trusted internal network.
+// It has no model-tool or public HTTP entry point and does not impersonate a user.
+service ArticleIndexSourceService {
+  rpc GetArticleIndexSource(GetArticleIndexSourceRequest) returns (GetArticleIndexSourceResponse);
+  rpc ConfirmArticleIndexed(ConfirmArticleIndexedRequest) returns (ConfirmArticleIndexedResponse);
+}
+
+// GetArticleIndexSourceRequest identifies one article, including soft-deleted rows.
+message GetArticleIndexSourceRequest {
+  int64 article_id = 1 [(buf.validate.field).int64.gt = 0];
+}
+
+// ArticleIndexSource is the current source snapshot, not the notification version.
+// A missing row is NOT_FOUND, never evidence of deletion. Deleted rows return
+// is_deleted=true and their actual versions; content fields may be empty.
+message ArticleIndexSource {
+  int64 article_id = 1 [(buf.validate.field).int64.gt = 0];
+  uint64 version = 2 [(buf.validate.field).uint64.gte = 1];
+  uint64 indexed_version = 3;
+  bool is_deleted = 4;
+  string title = 5;
+  string digest = 6;
+  string content = 7;
+  ArticleStatus status = 8;
+  int64 article_type_id = 9;
+  repeated int64 tag_ids = 10;
+}
+
+message GetArticleIndexSourceResponse {
+  ArticleIndexSource source = 1 [(buf.validate.field).required = true];
+}
+
+// ConfirmArticleIndexedRequest follows successful vector replacement or deletion.
+// Older/repeated confirmations succeed without regressing progress. A version
+// above the current business version is FAILED_PRECONDITION; missing is NOT_FOUND.
+// Confirmation never edits business version/timestamps or publishes a notification.
+message ConfirmArticleIndexedRequest {
+  int64 article_id = 1 [(buf.validate.field).int64.gt = 0];
+  uint64 version = 2 [(buf.validate.field).uint64.gte = 1];
+}
+
+message ConfirmArticleIndexedResponse {
+  int64 article_id = 1 [(buf.validate.field).int64.gt = 0];
+  uint64 version = 2 [(buf.validate.field).uint64.gte = 1];
+  uint64 indexed_version = 3;
+}

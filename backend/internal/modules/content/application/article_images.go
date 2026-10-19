@@ -110,6 +110,7 @@ func (workflow *ArticleImages) Create(ctx context.Context, input article.Create)
 	if err != nil {
 		return article.Result{}, stable(err)
 	}
+	workflow.articles.NotifyCommitted(ctx, out)
 	return out, stable(err)
 }
 
@@ -176,6 +177,7 @@ func (workflow *ArticleImages) Patch(ctx context.Context, input article.Patch) (
 	if err != nil {
 		return article.Result{}, stable(err)
 	}
+	workflow.articles.NotifyCommitted(ctx, out)
 	return out, stable(err)
 }
 

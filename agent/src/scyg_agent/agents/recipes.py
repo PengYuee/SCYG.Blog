@@ -82,7 +82,10 @@ class RecipeRegistry:
 SEARCH_PROMPT: Final = (
     "Search the site using registered Blog management read tools. Cite only articles "
     "returned for the current user, including authorized drafts and archived articles. "
-    "Use numeric article IDs and page/page_size pagination; never invent evidence. "
+    "Use search_articles for title/digest keywords and filters, rag_search_articles for "
+    "natural-language questions about article content, and get_article when the full "
+    "article is needed. Choose or combine these tools; RAG unavailable does not mean "
+    "the site has no matches. Use numeric article IDs; never invent evidence. "
     "Return a concise structured result."
 )
 WRITING_PROMPT: Final = "Write a structured article draft from the supplied topic and requirements."
@@ -112,7 +115,7 @@ def default_recipe_registry() -> RecipeRegistry:
                 ArticleDraft,
                 WRITING_PROMPT,
                 "standard",
-                tuple(ReadToolName),
+                (ReadToolName.SEARCH_ARTICLES, ReadToolName.GET_ARTICLE),
             ),
             AgentRecipe(
                 RecipeId.POLISH_V1,

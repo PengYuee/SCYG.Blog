@@ -20,6 +20,9 @@ from pydantic import (
 from pydantic_core import ErrorDetails
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from scyg_agent.article_index_settings import ArticleIndexSettings
+from scyg_agent.rag_search_settings import RagSearchSettings
+
 PositiveSeconds = Annotated[int, Field(ge=1)]
 PositiveBoundedIterations = Annotated[int, Field(ge=1, le=128)]
 ContextTokens = Annotated[int, Field(ge=1_024, le=1_000_000)]
@@ -76,6 +79,18 @@ class ModelSettings(BaseSettings):
     fast: ModelTierSettings
     standard: ModelTierSettings
     strong: ModelTierSettings
+
+
+class EmbeddingSettings(BaseSettings):
+    """Explicit OpenAI-compatible embedding configuration, separate from chat."""
+
+    model_config: ClassVar[SettingsConfigDict] = SettingsConfigDict(frozen=True, extra="forbid")
+
+    model: Annotated[str, Field(min_length=1, pattern=r"\S", repr=False)]
+    base_url: AnyHttpUrl = Field(repr=False)
+    api_key: Annotated[SecretStr, Field(min_length=1, repr=False)]
+    dimensions: Annotated[int, Field(ge=1)]
+    timeout_seconds: PositiveSeconds = 60
 
 
 class FeatureFlags(BaseSettings):
@@ -145,6 +160,9 @@ class ApplicationSettings(BaseSettings):
     blog_deadline_seconds: PositiveSeconds = 10
     worker_concurrency: Annotated[int, Field(ge=1, le=64)] = 4
     models: ModelSettings
+    embedding: EmbeddingSettings | None = None
+    article_index: ArticleIndexSettings = ArticleIndexSettings()
+    rag_search: RagSearchSettings = RagSearchSettings()
     public_search: PublicSearchSettings = PublicSearchSettings()
     lease_seconds: PositiveSeconds = 60
     heartbeat_seconds: PositiveSeconds = 15
@@ -159,6 +177,14 @@ class ApplicationSettings(BaseSettings):
         """Reserve local capacity for author work while public work executes."""
         if self.worker_concurrency <= self.public_search.execution_concurrency:
             message = "worker_concurrency must reserve an author slot"
+            raise ValueError(message)
+        return self
+
+    @model_validator(mode="after")
+    def validate_article_index(self) -> Self:
+        """Require explicit embedding configuration for the index consumer."""
+        if self.article_index.enabled and self.embedding is None:
+            message = "article_index requires embedding"
             raise ValueError(message)
         return self
 

@@ -137,6 +137,7 @@ type Config struct {
 	articleImages ArticleImages
 	agent         Agent
 	publicSearch  PublicSearch
+	articleIndex  ArticleIndex
 }
 
 // App returns immutable application settings.

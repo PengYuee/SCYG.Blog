@@ -55,6 +55,7 @@ async def _prepare_database(settings: DeploymentSettings) -> None:
         autocommit=True,
     )
     try:
+        _ = await connection.execute("CREATE EXTENSION IF NOT EXISTS vector")
         result = await connection.execute(
             "SELECT 1 FROM pg_roles WHERE rolname = %s", (AGENT_ROLE,)
         )

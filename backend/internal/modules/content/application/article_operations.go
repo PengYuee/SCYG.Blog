@@ -32,6 +32,7 @@ func NewArticleOperations(dependencies OperationDependencies) (*ArticleOperation
 
 func (workflow *ArticleOperations) execute(ctx context.Context, key string, write func(*gorm.DB) (article.Result, error)) (article.Result, error) {
 	var result article.Result
+	var committed article.Result
 	err := workflow.dependencies.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		id, replay, err := workflow.dependencies.Operations.ReserveInTx(ctx, tx, key)
 		if err != nil {
@@ -48,12 +49,16 @@ func (workflow *ArticleOperations) execute(ctx context.Context, key string, writ
 		if err := workflow.dependencies.Operations.CompleteInTx(ctx, tx, key, written.ID); err != nil {
 			return err
 		}
+		committed = written
 		// The response is the same management projection on fresh writes and replays.
 		result, err = workflow.dependencies.Articles.GetManageInTx(ctx, tx, article.Get{ID: written.ID})
 		return err
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return article.Result{}, stable(err)
+	}
+	if committed.ID != 0 {
+		workflow.dependencies.Articles.NotifyCommitted(ctx, committed)
 	}
 	return result, nil
 }

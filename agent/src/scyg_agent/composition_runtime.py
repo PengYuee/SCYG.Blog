@@ -8,7 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from scyg_agent.adapters.blog_grpc import BlogGrpcClient
 from scyg_agent.adapters.langgraph.checkpointer import CheckpointStore
+from scyg_agent.adapters.vector_resource import open_vector_store
 from scyg_agent.agents.production import LangChainAgentRunner, create_langchain_agent_runner
+from scyg_agent.agents.rag_search import RagSearch
+from scyg_agent.article_index_markdown import index_fingerprint
 from scyg_agent.config import ApplicationSettings
 from scyg_agent.lifecycle import ComponentDiagnostic
 
@@ -57,8 +60,18 @@ class AgentRunnerResource:
                     float(self._settings.blog_deadline_seconds),
                 )
             )
+            rag: RagSearch | None = None
+            if self._settings.embedding is not None:
+                vectors = await stack.enter_async_context(
+                    open_vector_store(self._settings, self._settings.article_index.collection)
+                )
+                rag = RagSearch(
+                    vectors,
+                    self._settings.rag_search,
+                    index_fingerprint(self._settings.embedding, self._settings.article_index),
+                )
             runner = await create_langchain_agent_runner(
-                self._settings, self._sessions, self._checkpoints, client
+                self._settings, self._sessions, self._checkpoints, client, rag=rag
             )
         except BaseException:  # noqa: RUF100  # noqa: BROAD_EXCEPT_OK - Cancellation and startup failure must close acquired resources.
             await stack.aclose()

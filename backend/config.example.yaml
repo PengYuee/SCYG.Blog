@@ -61,6 +61,15 @@ public_search:
   lease_ttl: 60s
   lease_renew_interval: 15s
 
+# 可选文章索引通知与差异补发；复用 public_search.redis_url。
+article_index:
+  enabled: false
+  stream: scyg:article-index
+  # 每日补发时间使用 UTC。
+  daily_at: "03:00"
+  page_size: 100
+  publish_timeout: 5s
+
 # 文章正文图片的本地存储、生命周期与上传安全限制。
 article_images:
   # 可使用相对配置文件目录的路径；不得包含向上路径穿越。

@@ -168,5 +168,6 @@ func (workflow *ArticleResponses) write(ctx context.Context, change func(*gorm.D
 	if err != nil {
 		return article.Result{}, stable(err)
 	}
+	workflow.articles.NotifyCommitted(ctx, out)
 	return out, nil
 }

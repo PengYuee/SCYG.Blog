@@ -20,6 +20,7 @@ import (
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/taxonomy"
 	identityauth "github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/auth"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/user"
+	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/articleindex"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/authentication"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/blobstorage"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/config"
@@ -188,6 +189,15 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 	if articleService == nil {
 		return nil, fail(ctx, errors.New("文章 feature 构造器返回空结果"))
 	}
+	var indexPublisher *articleindex.Publisher
+	if cfg.ArticleIndex().Enabled() {
+		indexPublisher, err = articleindex.NewPublisher(ctx, cfg.PublicSearch().RedisURL(), cfg.ArticleIndex())
+		if err != nil {
+			return nil, fail(ctx, fmt.Errorf("construct article index publisher: %w", err))
+		}
+		stack = append(stack, cleanupStep{name: "article index Redis", close: func(context.Context) error { return indexPublisher.Close() }})
+		articleService = articleService.WithIndexNotifier(articleIndexNotifier{publisher: indexPublisher, logger: logger})
+	}
 	taxonomyService, err := dependencies.NewTaxonomy(db, authorizer, clock)
 	if err != nil {
 		return nil, fail(ctx, fmt.Errorf("构造 taxonomy feature: %w", err))
@@ -255,6 +265,17 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 	if nilLike(worker) {
 		return nil, fail(ctx, errors.New("图片清理 worker 构造器返回空结果"))
 	}
+	if indexPublisher != nil {
+		replay, replayErr := articleindex.NewReplay(articleService, indexPublisher, cfg.ArticleIndex().PageSize())
+		if replayErr != nil {
+			return nil, fail(ctx, replayErr)
+		}
+		indexWorker, indexErr := NewArticleIndexWorker(replay, cfg.ArticleIndex().DailyAt(), logger)
+		if indexErr != nil {
+			return nil, fail(ctx, indexErr)
+		}
+		worker = articleIndexCleanupWorker{images: worker, index: indexWorker}
+	}
 	health, err := observability.NewHealth(db.Ping, func(context.Context) error { return nil })
 	if err != nil {
 		return nil, fail(ctx, fmt.Errorf("构造健康检查: %w", err))
@@ -277,7 +298,7 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 	if nilLike(server) {
 		return nil, fail(ctx, errors.New("HTTP 构造器返回空结果"))
 	}
-	app := newApp(ctx, cfg, logger, health, server, worker, telemetry, &databaseWithStorage{Database: db, storage: imageFilesystem}, options.LifecycleObserver)
+	app := newApp(ctx, cfg, logger, health, server, worker, telemetry, &databaseWithStorage{Database: db, storage: imageFilesystem, indexPublisher: indexPublisher}, options.LifecycleObserver)
 	app.agent = integration
 	return app, nil
 }
@@ -285,11 +306,16 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 // databaseWithStorage 保持既有关闭顺序，并在数据库后关闭固定根句柄。
 type databaseWithStorage struct {
 	Database
-	storage *blobstorage.Filesystem
+	storage        *blobstorage.Filesystem
+	indexPublisher *articleindex.Publisher
 }
 
 func (resource *databaseWithStorage) Close() error {
-	return errors.Join(resource.Database.Close(), resource.storage.Close())
+	var indexErr error
+	if resource.indexPublisher != nil {
+		indexErr = resource.indexPublisher.Close()
+	}
+	return errors.Join(indexErr, resource.Database.Close(), resource.storage.Close())
 }
 
 type systemClock struct{}

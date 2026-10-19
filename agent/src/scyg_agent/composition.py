@@ -20,6 +20,7 @@ from scyg_agent.adapters.redis import RedisSettings, RedisStreamClient, RedisStr
 from scyg_agent.adapters.redis.public_controls import RedisPublicControls
 from scyg_agent.application.control import ControlApplication, PublicControlConfig
 from scyg_agent.application.event_subscription import EventSubscriptionService
+from scyg_agent.article_index_resource import ArticleIndexResource
 from scyg_agent.composition_redis import RedisResource
 from scyg_agent.composition_resources import (
     CheckpointResource,
@@ -130,6 +131,8 @@ class ProductionApplicationFactory:
             self.decorate(runner),
         ]
         self._append_surfaces(components, sessions, runner, redis, lifecycle_slot)
+        if self.settings.article_index.enabled:
+            components.append(self.decorate(ArticleIndexResource(self.settings)))
         lifecycle = AgentApplication(
             LifecycleComponents(tuple(components)), float(self.settings.shutdown_seconds)
         )
