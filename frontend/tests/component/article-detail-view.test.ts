@@ -1,5 +1,5 @@
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils"
-import { defineComponent, h } from "vue"
+import { defineComponent, h, onMounted } from "vue"
 import { createMemoryHistory, createRouter, type Router } from "vue-router"
 import { describe, expect, it, vi } from "vitest"
 import ArticleDetailView from "@/views/public/ArticleDetailView.vue"
@@ -60,12 +60,15 @@ const createDetailRouter = async (id = "101"): Promise<Router> => {
 /** 预览桩保留 T7 的清理回调并呈现可观察产物。 */
 const MdPreviewStub = defineComponent({
   name: "MdPreview",
+  emits: ["onGetCatalog"],
   props: {
     id: { type: String, required: true },
     modelValue: { type: String, required: true },
     sanitize: { type: Function, required: true },
+    mdHeadingId: Function,
   },
-  setup(props) {
+  setup(props, { emit }) {
+    onMounted(() => emit("onGetCatalog", props.modelValue.includes("## 安全目录") ? [{ text: "安全目录", level: 2, line: 0 }] : []))
     return () => h("article", {
       "data-preview-id": props.id,
       innerHTML: sanitizeMarkdown(`<h2 id="safe-catalog">安全目录</h2><pre><code>const title = 'safe'</code></pre><a href="javascript:alert(1)" onclick="alert(1)">bad</a>${props.modelValue}`),
@@ -76,7 +79,7 @@ const MdPreviewStub = defineComponent({
 /** 目录桩暴露共享预览标识。 */
 const MdCatalogStub = defineComponent({
   name: "MdCatalog",
-  props: { editorId: { type: String, required: true } },
+  props: { editorId: { type: String, required: true }, mdHeadingId: Function },
   setup: (props) => () => h("nav", { "data-catalog-for": props.editorId }, "安全目录"),
 })
 
@@ -132,18 +135,22 @@ describe("T10 article detail", () => {
     expect(wrapper.text()).toContain("前端")
     expect(wrapper.text()).toContain("Vue")
     expect(wrapper.text()).toContain("安全")
-    expect(wrapper.get('[data-testid="category-image"]').attributes("src")).toBe("https://api.example.test/images/frontend.jpg")
-    await wrapper.get('[data-testid="category-image"]').trigger("error")
-    expect(wrapper.get('[data-testid="category-image"]').attributes("src")).toBe("/images/hero-starry.jpg")
+    expect(wrapper.findAll("h1")).toHaveLength(1)
+    expect(wrapper.find(".public-short-hero").exists()).toBe(false)
+    expect(wrapper.find('[data-testid="category-image"]').exists()).toBe(false)
+    expect(wrapper.get('[aria-label="文章位置"] a[href*="articleTypeId"]').attributes("href")).toContain("articleTypeId=7")
     expect(markReady).toHaveBeenCalledOnce()
     expect(wrapper.get("code").text()).toContain("const title")
     const markdownLayout = wrapper.get('[data-testid="markdown-layout"]')
-    expect(markdownLayout.classes()).toContain("lg:grid-cols-[minmax(0,var(--layout-reading-measure))_16rem]")
-    expect(wrapper.get('[aria-label="文章目录"]').classes()).toContain("lg:sticky")
+    expect(markdownLayout.find('[aria-label="文章目录"]').exists()).toBe(false)
+    const catalog = wrapper.get('[aria-label="文章目录"]')
+    expect(catalog.element.parentElement).toBe(wrapper.get("article.article-detail").element.parentElement)
+    expect(catalog.get("[data-catalog-for]").attributes("data-catalog-for")).toBe(wrapper.get("[data-preview-id]").attributes("data-preview-id"))
+    expect(wrapper.findComponent(MdCatalogStub).props("mdHeadingId")).toBe(wrapper.findComponent(MdPreviewStub).props("mdHeadingId"))
     expect(loader.detail).toHaveBeenCalledWith(101)
   })
 
-  it("normalizes a relative category image against injected runtime config", async () => {
+  it("loads category navigation without inserting its decorative image", async () => {
     // Given: 生产 taxonomy 接口返回相对图片，运行时配置指向独立后端。
     vi.spyOn(http, "get").mockImplementation(async (url: string) => {
       if (url.includes("/api/v1/article-types")) return { data: { items: [{ id: 7, name: "前端", image: "/media/frontend.jpg", articleCount: 1 }], page: { number: 1, size: 100, totalItems: 1, totalPages: 1 } } }
@@ -155,8 +162,23 @@ describe("T10 article detail", () => {
     const wrapper = await mountDetail({ detail: async () => articleFixture() }, undefined, "101", apiServices)
     await flushPromises()
 
-    // Then: 相对图片与 API 请求共享运行时后端地址。
-    expect(wrapper.get('[data-testid="category-image"]').attributes("src")).toBe("http://localhost:5000/media/frontend.jpg")
+    // Then: 分类仍可导航，但不再把分类图片作为文章封面。
+    expect(wrapper.get('[aria-label="文章位置"]').text()).toContain("前端")
+    expect(wrapper.find('[data-testid="category-image"]').exists()).toBe(false)
+  })
+  it("removes the old page catalog while loading another article without headings", async () => {
+    const next = Promise.withResolvers<ArticleDetail>()
+    const loader = { detail: vi.fn().mockResolvedValueOnce(articleFixture()).mockImplementationOnce(() => next.promise) }
+    const wrapper = await mountDetail(loader, taxonomyFixture({ kind: "empty", articleTypes: [], tags: [] }))
+    await flushPromises()
+    expect(wrapper.find('[aria-label="文章目录"]').exists()).toBe(true)
+    await wrapper.setProps({ articleId: 102 })
+    expect(wrapper.attributes("data-state")).toBe("loading")
+    expect(wrapper.find('[aria-label="文章目录"]').exists()).toBe(false)
+    next.resolve({ ...articleFixture("Short body"), id: 102 })
+    await flushPromises()
+    expect(wrapper.attributes("data-state")).toBe("ready")
+    expect(wrapper.find('[aria-label="文章目录"]').exists()).toBe(false)
   })
   it("keeps ready content safe while taxonomy is absent", async () => {
     // Given: taxonomy 永远停留在加载竞态，文章请求可独立完成。
@@ -170,10 +192,10 @@ describe("T10 article detail", () => {
     const wrapper = await mountDetail({ detail: async () => articleFixture() }, taxonomy)
     await flushPromises()
 
-    // Then: 页面不会崩溃，并使用稳定分类与图片回退。
+    // Then: 页面不会崩溃，并使用稳定分类回退。
     expect(wrapper.attributes("data-state")).toBe("ready")
     expect(wrapper.text()).toContain("未分类")
-    expect(wrapper.get('[data-testid="category-image"]').attributes("src")).toBe("/images/hero-starry.jpg")
+    expect(wrapper.find("img").exists()).toBe(false)
   })
 
   it("renders recoverable not-found and request error states", async () => {

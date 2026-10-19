@@ -1,4 +1,4 @@
-﻿@import "./themes/shared.css";
+@import "./themes/shared.css";
 @import "./themes/night.css";
 @import "./themes/sky.css";
 
@@ -168,7 +168,8 @@
 /* 第三方编辑器和 Markdown 主题位于非层叠层，使用更具体的全局语义契约覆盖其内置浅色值。 */
 [data-layout] .md-editor,
 :root .md-editor-modal-container,
-.blog-markdown .md-editor-catalog {
+.blog-markdown .md-editor-catalog,
+.article-catalog .md-editor-catalog {
   --md-color: var(--color-text-secondary);
   --md-hover-color: var(--color-text-primary);
   --md-bk-color: var(--color-surface);
@@ -256,6 +257,28 @@
 .blog-markdown hr {
   border-color: var(--color-border-subtle);
 }
+
+.reading-markdown {
+  display: block;
+  max-width: var(--layout-reading-measure);
+  margin-inline: auto;
+}
+.reading-markdown .md-editor-preview-wrapper { padding: 0; }
+.reading-markdown .md-editor-preview { padding: 0; font-family: var(--font-family-body); font-size: 1.0625rem; line-height: 1.9; overflow-wrap: anywhere; }
+.reading-markdown .md-editor-preview > :first-child { margin-top: 0; }
+.reading-markdown .md-editor-preview :is(h1, h2, h3, h4, h5, h6) { scroll-margin-top: calc(var(--layout-nav-height) + var(--space-6)); border-bottom: 0; line-height: 1.45; }
+.reading-markdown .md-editor-preview :is(p, ul, ol, pre, blockquote, table) { margin-block: var(--space-6); }
+.reading-markdown .md-editor-preview img { display: block; max-width: 100%; height: auto; margin-inline: auto; border-radius: var(--radius-control); }
+.reading-markdown .md-editor-preview pre { overflow-x: auto; }
+.reading-markdown .md-editor-preview table { display: block; width: max-content; max-width: 100%; overflow-x: auto; }
+.blog-markdown.reading-markdown .md-editor-preview pre code { background: var(--color-surface-muted); }
+.blog-markdown.reading-markdown .md-editor-preview table tr { background: var(--color-surface); }
+.blog-markdown.reading-markdown .md-editor-preview table tr:nth-child(2n),
+.blog-markdown.reading-markdown .md-editor-preview table th { background: var(--color-surface-muted); }
+.article-catalog .md-editor-catalog { font-size: 0.875rem; }
+.article-catalog .md-editor-catalog-link span:hover { color: var(--color-accent); }
+.article-catalog .md-editor-catalog-active > span { color: var(--color-accent); }
+.article-catalog .md-editor-catalog-indicator { background: var(--color-accent); }
 
 /* Reduced motion preserves state changes while removing movement and smooth scrolling. */
 @media (prefers-reduced-motion: reduce) {

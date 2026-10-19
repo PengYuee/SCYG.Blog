@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { CalendarDaysIcon, EyeIcon, TagIcon } from "@heroicons/vue/24/outline"
-import { computed, ref, watch } from "vue"
-import { useRoute } from "vue-router"
+import { ArrowLeftIcon, CalendarDaysIcon, EyeIcon } from "@heroicons/vue/24/outline"
+import { computed, onMounted, ref, watch } from "vue"
+import { RouterLink, useRoute } from "vue-router"
+import { MdCatalog } from "md-editor-v3"
+import type { MdHeadingId } from "md-editor-v3"
 import MarkdownRenderer from "@/components/article/MarkdownRenderer.vue"
 import PublicLayout from "@/layouts/PublicLayout.vue"
 import { useApiServices } from "@/request/api-services"
@@ -9,6 +11,7 @@ import { HttpRequestError } from "@/request/http-error"
 import { createTaxonomy, type Taxonomy, type TaxonomyState } from "@/stores/taxonomy"
 import type { ArticleDetail } from "@/types/article"
 import { useScrollRestoration } from "@/services/scroll-restoration"
+import { currentTheme } from "@/theme/theme"
 
 /** 文章详情加载依赖。 */
 export interface ArticleDetailLoader {
@@ -51,10 +54,15 @@ const [articleLoader, taxonomy] = (() => {
 const route = useRoute()
 /** 当前文章请求状态。 */
 const state = ref<DetailState>({ kind: "idle" })
+const catalog = ref<{ editorId: string; visible: boolean; headingId: MdHeadingId }>()
+const catalogOffset = ref(0)
+onMounted(() => {
+  const style = getComputedStyle(document.documentElement)
+  catalogOffset.value = (Number.parseFloat(style.getPropertyValue("--layout-nav-height")) || 0)
+    + (Number.parseFloat(style.getPropertyValue("--space-6")) || 0)
+})
 /** taxonomy 独立快照；它缺席或迟到都不阻塞正文。 */
 const taxonomyState = ref<TaxonomyState>(taxonomy.state)
-/** 分类图片加载失败后切换到项目自有回退图。 */
-const categoryImageFailed = ref(false)
 /** 请求世代阻止路由快速切换时旧响应覆盖新文章。 */
 let requestGeneration = 0
 /** 首次文章请求终态只通知一次，不让重试或 taxonomy 重复触发。 */
@@ -87,9 +95,6 @@ const tags = computed(() => {
   const tagIds = new Set(currentArticle.tagIds)
   return taxonomyState.value.tags.filter((tag) => tagIds.has(tag.id))
 })
-/** 分类图片或项目自有稳定回退。 */
-const categoryImage = computed(() => categoryImageFailed.value ? "/images/hero-starry.jpg" : category.value?.imageUrl ?? "/images/hero-starry.jpg")
-
 /** 独立加载 taxonomy 并同步最终状态，不参与正文成败。 */
 const loadTaxonomy = async (): Promise<void> => {
   await taxonomy.load()
@@ -100,7 +105,7 @@ const loadTaxonomy = async (): Promise<void> => {
 const loadArticle = async (): Promise<void> => {
   const articleId = requestedArticleId.value
   const generation = ++requestGeneration
-  categoryImageFailed.value = false
+  catalog.value = undefined
   if (articleId === null) {
     state.value = { kind: "not-found" }
     if (!initialReadyMarked) {
@@ -128,11 +133,11 @@ watch(requestedArticleId, () => { void loadArticle() }, { immediate: true })
 </script>
 
 <template>
-  <PublicLayout :title="layoutTitle" content-id="article-content" skip-label="跳到文章正文" :data-state="state.kind">
+  <PublicLayout :title="layoutTitle" content-id="article-content" skip-label="跳到文章正文" reading :data-state="state.kind">
     <section v-if="state.kind === 'idle'" class="blog-card p-8 text-center" role="status">准备加载文章</section>
-    <section v-else-if="state.kind === 'loading'" class="blog-card flex min-h-64 items-center justify-center p-8 text-center" role="status" aria-busy="true">正在加载文章…</section>
+    <section v-else-if="state.kind === 'loading'" class="flex min-h-64 flex-col items-center justify-center gap-4 text-center" role="status" aria-busy="true"><h1 class="text-2xl font-semibold">文章详情</h1>正在加载文章…</section>
     <section v-else-if="state.kind === 'not-found'" class="blog-card flex min-h-64 flex-col items-center justify-center gap-4 p-8 text-center">
-      <h2 class="font-[family-name:var(--font-family-display)] text-[length:var(--font-size-h2)] font-bold leading-[var(--line-height-h2)]">文章未找到</h2>
+      <h1 class="font-[family-name:var(--font-family-display)] text-[length:var(--font-size-h2)] font-bold leading-[var(--line-height-h2)]">文章未找到</h1>
       <p class="text-text-secondary">这篇文章可能已被移除，或链接不正确。</p>
     </section>
     <section v-else-if="state.kind === 'error'" class="blog-card flex min-h-64 flex-col items-center justify-center gap-4 p-8 text-center" role="alert">
@@ -140,30 +145,52 @@ watch(requestedArticleId, () => { void loadArticle() }, { immediate: true })
       <p class="text-text-secondary">请检查网络后重试，当前页面不会丢失导航上下文。</p>
       <button type="button" class="min-h-11 rounded-[var(--radius-control)] bg-accent px-6 font-semibold text-canvas hover:bg-accent-hover active:scale-[0.98]" @click="loadArticle">重新加载</button>
     </section>
-    <article v-else-if="state.kind === 'ready'" class="min-w-0">
-      <header class="blog-card overflow-hidden">
-        <div class="relative aspect-[5/2] overflow-hidden bg-surface-muted">
-          <img :src="categoryImage" width="1220" height="488" class="size-full object-cover" :alt="category ? `${category.name}分类配图` : '文章默认星空配图'" data-testid="category-image" @error="categoryImageFailed = true" />
-          <div class="absolute inset-0 bg-overlay" aria-hidden="true" />
-          <div class="absolute inset-x-0 bottom-0 p-8 text-hero-text">
-            <p class="text-sm font-semibold tracking-[0.18em] text-hero-text-muted">{{ category?.name ?? "未分类" }}</p>
-            <h2 class="mt-2 max-w-4xl text-balance font-[family-name:var(--font-family-display)] text-[length:var(--font-size-h2)] font-bold leading-[var(--line-height-h2)]">{{ state.article.title }}</h2>
-          </div>
+    <div v-else-if="state.kind === 'ready'" class="article-reading-layout" :class="{ 'article-reading-layout--catalog': catalog?.visible }">
+      <article class="article-detail min-w-0">
+      <MarkdownRenderer :markdown="state.article.markdown" :document-title="state.article.title" reading @catalog="(editorId, visible, headingId) => catalog = { editorId, visible, headingId }">
+        <template #header>
+          <header class="article-heading">
+            <nav class="mb-6 flex items-center gap-3 text-sm text-text-secondary" aria-label="文章位置">
+              <RouterLink to="/#home-results" class="inline-flex min-h-11 items-center gap-2 hover:text-accent"><ArrowLeftIcon class="size-4" aria-hidden="true" />文章列表</RouterLink>
+              <span aria-hidden="true">/</span>
+              <RouterLink v-if="category" :to="{ path: '/', query: { articleTypeId: String(category.id) }, hash: '#home-results' }" class="inline-flex min-h-11 items-center hover:text-accent">{{ category.name }}</RouterLink>
+              <span v-else>未分类</span>
+            </nav>
+            <h1 class="article-title">{{ state.article.title }}</h1>
+            <div class="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-text-secondary">
+              <span class="inline-flex items-center gap-2"><CalendarDaysIcon class="size-4" aria-hidden="true" /><time :datetime="state.article.createdAt">{{ formatArticleDate(state.article.createdAt) }}</time></span>
+              <span class="inline-flex items-center gap-2"><EyeIcon class="size-4" aria-hidden="true" />{{ state.article.visited }} 次阅读</span>
+              <span v-if="state.article.updatedAt && formatArticleDate(state.article.updatedAt) !== formatArticleDate(state.article.createdAt)">更新于 {{ formatArticleDate(state.article.updatedAt) }}</span>
+            </div>
+            <nav v-if="tags.length" class="mt-3 flex flex-wrap gap-x-4" aria-label="文章标签">
+              <RouterLink v-for="tag in tags" :key="tag.id" :to="{ path: '/', query: { tagId: String(tag.id) }, hash: '#home-results' }" class="inline-flex min-h-11 items-center text-sm text-text-secondary hover:text-accent"># {{ tag.name }}</RouterLink>
+            </nav>
+          </header>
+        </template>
+        <template #footer>
+          <footer class="mt-12 border-t border-border-subtle pt-6">
+            <RouterLink to="/#home-results" class="inline-flex min-h-11 items-center gap-2 text-sm text-text-secondary hover:text-accent"><ArrowLeftIcon class="size-4" aria-hidden="true" />返回文章列表</RouterLink>
+          </footer>
+        </template>
+      </MarkdownRenderer>
+      </article>
+      <aside v-if="catalog?.visible" class="article-catalog" aria-label="文章目录">
+        <div class="article-catalog-panel" data-testid="article-catalog-panel">
+          <p class="mb-4 text-sm font-semibold text-text-secondary">目录</p>
+          <MdCatalog :editor-id="catalog.editorId" :md-heading-id="catalog.headingId" scroll-element="html" :scroll-element-offset-top="catalogOffset" :offset-top="catalogOffset + 1" :theme="currentTheme === 'night' ? 'dark' : 'light'" />
         </div>
-        <div class="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-border-subtle bg-surface px-8 py-5 text-sm text-text-secondary">
-          <span class="inline-flex items-center gap-2"><CalendarDaysIcon class="size-5 text-accent" aria-hidden="true" /><time :datetime="state.article.createdAt">{{ formatArticleDate(state.article.createdAt) }}</time></span>
-          <span class="inline-flex items-center gap-2"><EyeIcon class="size-5 text-accent" aria-hidden="true" />{{ state.article.visited }} 次阅读</span>
-          <span v-if="state.article.updatedAt">更新于 {{ formatArticleDate(state.article.updatedAt) }}</span>
-        </div>
-        <div class="flex min-h-16 flex-wrap items-center gap-2 px-8 py-3" aria-label="文章标签">
-          <TagIcon class="size-5 text-accent" aria-hidden="true" />
-          <span v-for="tag in tags" :key="tag.id" class="rounded-full bg-accent-soft px-3 py-1 text-sm font-medium text-accent">{{ tag.name }}</span>
-          <span v-if="tags.length === 0" class="text-sm text-text-tertiary">暂无标签</span>
-        </div>
-      </header>
-      <section class="mt-8 rounded-[var(--radius-card)] border border-border-subtle bg-surface p-8 shadow-[var(--shadow-card)]" aria-label="文章正文">
-        <MarkdownRenderer :markdown="state.article.markdown" />
-      </section>
-    </article>
+      </aside>
+    </div>
   </PublicLayout>
 </template>
+
+<style scoped>
+.article-reading-layout { max-width: var(--layout-reading-measure); margin-inline: auto; }
+.article-reading-layout--catalog { display: grid; grid-template-columns: minmax(0, var(--layout-reading-measure)) 14rem; gap: var(--space-12); max-width: calc(var(--layout-reading-measure) + 14rem + var(--space-12)); }
+.article-catalog { min-width: 0; }
+.article-catalog-panel { position: fixed; top: calc(var(--layout-nav-height) + var(--space-6)); bottom: var(--space-24); width: 14rem; overflow: auto; overscroll-behavior: contain; border-left: 1px solid var(--color-border-subtle); padding-left: var(--space-6); }
+.article-heading { margin-bottom: var(--space-10); padding-bottom: var(--space-8); border-bottom: 1px solid var(--color-border-subtle); }
+.article-title { text-wrap: balance; overflow-wrap: anywhere; font-family: var(--font-family-display); font-size: clamp(2rem, 2.8vw, 2.75rem); font-weight: 700; line-height: 1.35; }
+.article-heading a, footer a { color: var(--color-text-secondary); }
+.article-heading a:hover, footer a:hover { color: var(--color-accent); }
+</style>

@@ -3,11 +3,11 @@ import type { Config, DOMPurify } from "dompurify"
 
 /** Markdown 渲染所需的最小 HTML 标签白名单。 */
 const MARKDOWN_TAGS = [
-  "a", "blockquote", "br", "code", "del", "div", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "img", "input", "li", "ol", "p", "pre", "s", "span", "strong", "table", "tbody", "td", "th", "thead", "tr", "ul",
+  "a", "blockquote", "br", "code", "del", "details", "div", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "img", "input", "li", "ol", "p", "pre", "s", "span", "strong", "summary", "table", "tbody", "td", "th", "thead", "tr", "ul",
 ] as const
 
 /** Markdown 渲染所需的最小属性白名单；事件和样式属性不在此边界内。 */
-const MARKDOWN_ATTRIBUTES = ["alt", "checked", "class", "disabled", "href", "id", "rel", "src", "target", "title", "type"] as const
+const MARKDOWN_ATTRIBUTES = ["alt", "aria-hidden", "checked", "class", "data-tips", "disabled", "href", "id", "open", "rel", "rn-wrapper", "src", "target", "title", "type"] as const
 
 /** DOMPurify 的共享 Markdown 安全策略。 */
 export const MARKDOWN_SANITIZE_POLICY: Readonly<Config> = {

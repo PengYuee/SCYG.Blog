@@ -26,6 +26,19 @@ describe("sanitizeMarkdown", () => {
     expect(clean).toContain('rel="noopener noreferrer"')
   })
 
+  it("preserves code folding and line numbers when sanitizing editor output", () => {
+    // Given: the editor's rendered code container, toolbar, and line-number wrapper.
+    const html = '<details class="md-editor-code" open><summary class="md-editor-code-head"><span class="md-editor-copy-button" data-tips="copy">Copy</span></summary><pre><code class="language-ts"><span class="md-editor-code-block">const safe = true</span><span rn-wrapper aria-hidden="true"><span></span></span></code></pre></details>'
+    // When: generated HTML crosses the same boundary as the article preview.
+    const document = new DOMParser().parseFromString(sanitizeMarkdown(html), "text/html")
+    // Then: selectors and native folding still have the structure they depend on.
+    expect(document.querySelector("details.md-editor-code")?.hasAttribute("open")).toBe(true)
+    expect(document.querySelector(".md-editor-code > summary.md-editor-code-head")).not.toBeNull()
+    expect(document.querySelector(".md-editor-copy-button")?.getAttribute("data-tips")).toBe("copy")
+    expect(document.querySelector(".md-editor-code pre code .md-editor-code-block")?.textContent).toBe("const safe = true")
+    expect(document.querySelector("code > [rn-wrapper]")?.getAttribute("aria-hidden")).toBe("true")
+  })
+
   it.each(XSS_FIXTURES)("removes %s payloads", (_name, dirty, forbidden) => {
     // Given / When: one attacker-controlled HTML fixture crosses the shared boundary.
     const clean = sanitizeMarkdown(dirty)

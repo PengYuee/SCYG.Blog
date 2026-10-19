@@ -24,7 +24,11 @@ for (const kind of ["cancel", "abandon"] as const) {
     await page.route("http://ai-fixture.test/api/v1/runs/edge-run/events", (route) => route.fulfill({ headers: { "Content-Type": "text/event-stream" }, body: ": heartbeat\n\n" }))
     const writes: string[] = []
     page.on("request", (request) => { if (request.method() !== "GET") writes.push(new URL(request.url()).pathname) })
+    const restoredRun = kind === "cancel" ? page.waitForResponse(response =>
+      new URL(response.url()).pathname === "/api/v1/runs/edge-run" && response.status() === 200) : undefined
     await page.goto(kind === "cancel" ? "/?mode=ai&runId=edge-run" : "/?mode=ai")
+    await page.getByRole("heading", { name: "最新文章", level: 2 }).waitFor({ state: "visible" })
+    if (restoredRun !== undefined) await restoredRun
     const id = kind === "cancel" ? "cancel-public-search" : "abandon-public-search"
     const trigger = page.getByTestId(id)
     await expect(trigger).toBeEnabled()
