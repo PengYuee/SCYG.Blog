@@ -238,7 +238,16 @@ async function restoreAbandonFocus(): Promise<void> {
 .home-author-rail :deep(ol a > span:nth-child(3)), .home-author-rail :deep(ol a > svg) { display: none; }
 .home-author-rail :deep(.blog-card:hover), .home-author-rail :deep(.blog-card:focus-within),
 .home-filter-rail :deep(.blog-card:hover), .home-filter-rail :deep(.blog-card:focus-within) { transform: none; border-color: var(--color-border-subtle); box-shadow: var(--shadow-card); }
-.home-result-column { overflow-wrap: anywhere; }
+.home-result-column { overflow-wrap: anywhere; padding: var(--space-6); border: var(--border-width) solid var(--color-border-subtle); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--shadow-card); }
+.home-result-column :deep(.blog-card),
+.home-result-column :deep(.blog-card:hover),
+.home-result-column :deep(.blog-card:focus-within) { border-color: var(--color-transparent); background: var(--color-surface-muted); box-shadow: none; transform: none; }
+.home-result-column :deep(.article-card--horizontal:hover),
+.home-result-column :deep(.article-card--horizontal:focus-within) { background: var(--color-surface-hover); }
+.home-result-column :deep(.article-meta) { color: var(--color-text-secondary); }
+.home-result-column :deep(.article-card--horizontal:hover .article-meta),
+.home-result-column :deep(.article-card--horizontal:focus-within .article-meta) { color: var(--color-text-primary); }
+.home-result-column :deep(.article-category) { color: var(--color-accent-hover); }
 .home-text-action { display: flex; align-items: center; justify-content: center; gap: var(--space-2); width: fit-content; min-height: var(--space-12); color: var(--color-accent); font-size: var(--font-size-small); font-weight: 600; }
 .home-text-action:hover { color: var(--color-accent-hover); }
 .home-load-more { min-height: var(--space-12); padding-inline: var(--space-8); border: var(--border-width) solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-text-primary); }

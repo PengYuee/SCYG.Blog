@@ -32,6 +32,48 @@ for (const theme of ["night", "sky"] as const) {
     expect(geometry.separated).toBe(true)
     expect(geometry.stacked).toBe(true)
     expect(geometry.overflow).toBe(0)
+    const panel = page.locator(".home-result-column")
+    const surfaces = await panel.evaluate(element => {
+      const card = element.querySelector(".article-list > article")!
+      const sidebar = document.querySelector(".home-search-card")!
+      const heading = element.querySelector("h2")!
+      const count = element.querySelector("[data-testid=home-announcement]")!
+      const bounds = element.getBoundingClientRect()
+      const cardBounds = card.getBoundingClientRect()
+      const luminance = (color: string): number => {
+        const rgb = color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(value => {
+          const channel = value / 255
+          return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+        })
+        return rgb[0]! * 0.2126 + rgb[1]! * 0.7152 + rgb[2]! * 0.0722
+      }
+      const background = getComputedStyle(card).backgroundColor
+      const contrasts = [".article-meta", ".article-category"].map(selector => {
+        const text = luminance(getComputedStyle(card.querySelector(selector)!).color)
+        const surface = luminance(background)
+        return (Math.max(text, surface) + 0.05) / (Math.min(text, surface) + 0.05)
+      })
+      return {
+        background: getComputedStyle(element).backgroundColor,
+        sidebar: getComputedStyle(sidebar).backgroundColor,
+        card: background,
+        shadow: getComputedStyle(card).boxShadow,
+        grouped: element.contains(heading) && element.contains(count) && element.contains(card),
+        inset: cardBounds.left > bounds.left && cardBounds.right < bounds.right && cardBounds.bottom < bounds.bottom,
+        contrasts,
+      }
+    })
+    expect(surfaces.background).toBe(surfaces.sidebar)
+    expect(surfaces.card).not.toBe(surfaces.background)
+    expect(surfaces.shadow).toBe("none")
+    expect(surfaces.grouped).toBe(true)
+    expect(surfaces.inset).toBe(true)
+    for (const ratio of surfaces.contrasts) expect(ratio).toBeGreaterThanOrEqual(4.5)
+    await page.locator(".article-list > article").first().hover()
+    expect(await panel.evaluate(element => getComputedStyle(element).transform)).toBe("none")
+    expect(await page.locator(".article-list > article").first().evaluate(element => getComputedStyle(element).boxShadow)).toBe("none")
+    expect(await panel.evaluate(element => getComputedStyle(element.querySelector(".article-meta")!).color)).toBe(await panel.evaluate(element => getComputedStyle(element).color))
+    await page.mouse.move(0, 0)
     const coveredControls = await page.locator(".home-filter-rail").evaluate(element => {
       const switcher = document.querySelector<HTMLElement>('button[aria-label^="切换到"]')?.getBoundingClientRect()
       if (switcher === undefined) return []
@@ -44,7 +86,7 @@ for (const theme of ["night", "sky"] as const) {
     await expect(page.locator("#category-filter-options .filter-clear")).toBeVisible()
     await expect(page.locator("#tag-filter-options .filter-clear")).toBeVisible()
     await expect(page.locator(".article-list [role='img']")).toHaveCount(0)
-    await page.screenshot({ path: testInfo.outputPath(`content-${theme}.png`) })
+    await page.screenshot({ path: testInfo.outputPath(`content-${theme}.png`), animations: "disabled" })
     await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }))
     await page.screenshot({ path: testInfo.outputPath(`content-${theme}-end.png`) })
     expectHealthy(health)

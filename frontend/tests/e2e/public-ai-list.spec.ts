@@ -97,6 +97,19 @@ for (const theme of ["night", "sky"] as const) {
       completed.resolve()
       const aiResults = page.getByRole("region", { name: "AI 搜索结果", exact: true })
       await expect(aiResults.locator(".article-list article")).toHaveCount(2)
+      const aiSurfaces = await aiResults.evaluate(element => {
+        const panel = element.closest(".home-result-column")!
+        const card = element.querySelector(".article-list > article")!
+        return {
+          panel: getComputedStyle(panel).backgroundColor,
+          card: getComputedStyle(card).backgroundColor,
+          shadow: getComputedStyle(card).boxShadow,
+          grouped: panel.contains(element.querySelector("h2")) && panel.contains(element.querySelector("[data-testid=ai-search-status]")),
+        }
+      })
+      expect(aiSurfaces.card).not.toBe(aiSurfaces.panel)
+      expect(aiSurfaces.shadow).toBe("none")
+      expect(aiSurfaces.grouped).toBe(true)
 
       // Then: 同一层级的说明行替换执行状态，下面是普通卡片，不暴露任务内部信息。
       await expect(status).toContainText("数据库迁移")
