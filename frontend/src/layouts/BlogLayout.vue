@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowRightEndOnRectangleIcon } from "@heroicons/vue/24/outline"
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { nextTick, ref, watch } from "vue"
 import BlogFooter from "@/components/public/BlogFooter.vue"
 import BlogHeader from "@/components/public/BlogHeader.vue"
 import type { ObserverFactory } from "@/components/public/BlogHeader.vue"
@@ -18,14 +18,6 @@ const heroImageFailed = ref(false)
 /** Hero 下方主要内容边界。 */
 const contentBoundary = ref<HTMLElement | null>(null)
 let readingPosition = 0
-let wheelTail = false
-let wheelIdle: ReturnType<typeof setTimeout> | undefined
-/** 同一个手势的惯性尾部不能继续滚动刚出现的内容。 */
-function consumeWheelTail(): void {
-  wheelTail = true
-  clearTimeout(wheelIdle)
-  wheelIdle = setTimeout(() => { wheelTail = false }, 150)
-}
 async function enterContent(): Promise<void> {
   contentVisible.value = true
   await nextTick()
@@ -38,28 +30,12 @@ async function skipToContent(): Promise<void> {
   contentBoundary.value?.focus({ preventScroll: true })
 }
 function returnToHero(): void { contentVisible.value = false }
-function handleWheel(event: WheelEvent): void {
-  if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY) || event.deltaY === 0) return
-  if (wheelTail) { event.preventDefault(); consumeWheelTail(); return }
-  if (contentVisible.value || event.deltaY < 0) return
-  const target = event.target
-  if (target instanceof Element && target.closest('form,button,a,input,textarea,select,[contenteditable],[role="dialog"]')) return
-  if (document.querySelector('[role="dialog"][aria-modal="true"]') !== null) return
-  event.preventDefault()
-  void enterContent()
-}
 watch(contentVisible, async (visible) => {
   if (!visible) readingPosition = window.scrollY
-  consumeWheelTail()
   await nextTick()
   if (!visible) window.scrollTo({ top: 0, behavior: "instant" })
   if (visible) contentBoundary.value?.focus({ preventScroll: true })
   else heroBoundary.value?.focus({ preventScroll: true })
-})
-onMounted(() => window.addEventListener("wheel", handleWheel, { passive: false }))
-onBeforeUnmount(() => {
-  window.removeEventListener("wheel", handleWheel)
-  clearTimeout(wheelIdle)
 })
 </script>
 

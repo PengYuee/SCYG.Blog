@@ -269,7 +269,7 @@ describe("T6 public desktop primitives", () => {
     scroll.mockRestore()
   })
 
-  it("enters content only for downward hero wheel outside interactive regions and never returns on scroll", async () => {
+  it("keeps Hero on wheel input and enters only through its explicit controls", async () => {
     const router = await createTestRouter()
     const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined)
     const layout = mount(BlogLayout, {
@@ -290,6 +290,10 @@ describe("T6 public desktop primitives", () => {
       expect(layout.get(".public-lower-page").isVisible()).toBe(false)
     }
     await layout.get(".public-hero").trigger("wheel", { deltaY: 100 })
+    expect(layout.attributes("data-scene")).toBe("hero")
+    expect(layout.get(".public-lower-page").isVisible()).toBe(false)
+    await layout.get('[data-testid="hero-scroll-cue"]').trigger("click")
+    await flushPromises()
     expect(layout.attributes("data-scene")).toBe("content")
     expect(layout.get(".public-hero").isVisible()).toBe(false)
     expect(layout.get(".public-lower-page").isVisible()).toBe(true)

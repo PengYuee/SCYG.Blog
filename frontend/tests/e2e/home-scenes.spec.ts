@@ -61,36 +61,46 @@ test("keeps both full search forms mounted and shares drafts across scene switch
   expectHealthy(health)
 })
 
-test("consumes the entering wheel gesture until idle and never exits content by scrolling up", async ({ page }) => {
+for (const theme of ["night", "sky"] as const) {
+test(`stays on Hero after wheel input and enters by button in ${theme}`, async ({ page }, testInfo) => {
+  await page.addInitScript(value => localStorage.setItem("scyg-blog-theme", value), theme)
   await page.emulateMedia({ reducedMotion: "reduce" })
   await installReadFixtures(page)
   await gotoReady(page, "/", page.locator("#hero-profile-name"))
-  // Time is the behavior under test: freeze the idle timer, not the browser between assertions.
-  await page.clock.install()
-  await page.clock.pauseAt(new Date())
   const hero = page.locator(".public-hero")
   const content = page.locator("#blog-content")
   const point = await hero.boundingBox()
   if (point === null) throw new Error("Hero has no gesture surface")
   await page.mouse.move(point.x + 8, point.y + point.height / 2)
+  const wheelHandled = page.evaluate(() => new Promise<boolean>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("Hero wheel was not received")), 10_000)
+    window.addEventListener("wheel", event => queueMicrotask(() => {
+      clearTimeout(timeout)
+      resolve(event.defaultPrevented)
+    }), { once: true })
+  }))
   await page.mouse.wheel(0, 500)
-  await expect(content).toBeVisible()
-  await expect(hero).toBeHidden()
-  // Every event in a burst must be cancelled, including upward inertia.
-  const swallowed = await content.evaluate((element) => [100, 300, -80].map((deltaY) => {
+  expect(await wheelHandled).toBe(false)
+  await expect(hero).toBeVisible()
+  await expect(content).toBeHidden()
+  const swallowed = await hero.evaluate((element) => [100, 300, -80].map((deltaY) => {
     const event = new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true })
     element.dispatchEvent(event)
     return event.defaultPrevented
   }))
-  expect(swallowed).toEqual([true, true, true])
+  expect(swallowed).toEqual([false, false, false])
   expect(await page.evaluate(() => window.scrollY)).toBe(0)
-  await page.clock.runFor(151)
-  const afterIdle = await content.evaluate((element) => {
+  await page.screenshot({ path: testInfo.outputPath(`hero-after-wheel-${theme}.png`), animations: "disabled" })
+  await page.getByRole("button", { name: "进入内容区", exact: true }).click()
+  await expect(content).toBeVisible()
+  await expect(hero).toBeHidden()
+  const contentWheelPrevented = await content.evaluate((element) => {
     const event = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true })
     element.dispatchEvent(event)
     return event.defaultPrevented
   })
-  expect(afterIdle).toBe(false)
+  expect(contentWheelPrevented).toBe(false)
+  await page.screenshot({ path: testInfo.outputPath(`content-after-button-${theme}.png`), animations: "disabled" })
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }))
   await content.dispatchEvent("wheel", { deltaY: -500, bubbles: true, cancelable: true })
   await expect(hero).toBeHidden()
@@ -98,6 +108,18 @@ test("consumes the entering wheel gesture until idle and never exits content by 
   await page.getByRole("banner").getByRole("button", { name: "主页", exact: true }).click()
   await expect(hero).toBeVisible()
   await expect(content).toBeHidden()
+})
+}
+
+test("keyboard skip link still opens content and focuses its main landmark", async ({ page }) => {
+  await installReadFixtures(page)
+  await gotoReady(page, "/", page.locator("#hero-profile-name"))
+  const skip = page.getByRole("link", { name: "跳到主要内容", exact: true })
+  await skip.focus()
+  await skip.press("Enter")
+  await expect(page.locator(".public-hero")).toBeHidden()
+  await expect(page.locator("#blog-content")).toBeVisible()
+  await expect(page.locator("#blog-content")).toBeFocused()
 })
 
 test("excludes search controls and textarea wheels while preserving shared AI drafts", async ({ page }) => {
