@@ -44,6 +44,27 @@ def test_failure_is_fail_fast_and_cleanup_preserves_primary_label(
     assert cleaned == ["static"]
 
 
+def test_only_ci_runs_the_audit_as_a_separate_job(tmp_path: Path) -> None:
+    for mode in (Mode.STATIC, Mode.FULL, Mode.CI):
+        runner = FakeRunner("dependency-audit")
+        qa = AgentQa(
+            tmp_path,
+            runner=runner,
+            tool_exists=lambda _name: True,
+            cleanup=lambda mode: None,
+            environment=dict.fromkeys(REQUIRED_TOPOLOGY_ENV, "configured"),
+        )
+        result = qa.run(mode)
+        if mode is Mode.CI:
+            assert result == 0
+            assert "dependency-audit" not in runner.commands
+            assert "pytest-coverage" in runner.commands
+            assert runner.commands[-1] == "deployment-contracts"
+        else:
+            assert result == 1
+            assert runner.commands[-1] == "dependency-audit"
+
+
 def test_cleanup_failure_sanitizes_diagnostic(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -16,6 +16,14 @@ task qa:agent:static
 
 成功标记是 `agent QA: STATIC PASS`。该入口固定 Task `v3.49.1`、uv `0.11.28`，先执行 `task agent:install`，再以 `uv run --locked --no-sync --project agent` 启动 QA；子检查同样使用 `--no-sync`，执行合同漂移、Ruff、basedpyright、pytest 覆盖率、范围和密钥扫描、依赖审计与部署合同测试。
 
+### 开发 CI 与依赖审计
+
+[GitHub Actions](../../../.github/workflows/agent-quality.yml) 将测试和依赖审计分成两个独立作业。`task qa:agent:ci` 只执行前者，保留 90% 覆盖率、密钥扫描和部署合同检查。`Agent dependency audit` 单独扫描锁定的生产依赖，保存未过滤的 `agent-dependency-audit` 报告 30 天。每周一 02:17 UTC（北京时间 10:17）还会单独执行审计，不启动测试数据库。
+
+[开发例外](../../../agent/scripts/development_audit.py)只适用于 `orjson 3.11.9` 的 `PYSEC-2026-4403`、`PYSEC-2026-4405` 和 `PYSEC-2026-4406`。仅在审计报告明确没有修复版本且早于 **2027-01-13 00:00 UTC** 时逐条警告并放行。已有修复版本、其他公告、异常项目状态或审计失败均阻止通过。到期后仍有相关公告时自动阻止通过，不自动延期。
+
+开发 CI 通过不代表生产依赖安全。`task qa:agent:static` 和 `task qa:agent` 仍执行无例外审计。交付前在 `agent/` 下使用固定版本执行 `uv audit --preview-features audit-command --locked --no-dev`，不得用开发例外代替。上游发布修复后，更新锁文件、重新审计并验证 Agent 和 checkpoint 兼容性，再移除不需要的例外。
+
 单独执行开发检查前，先从仓库根目录安装或刷新包：
 
 ```powershell
@@ -119,7 +127,7 @@ uv run --locked --no-sync python -m scyg_agent.embedding_check --execute
 
 这个命令只检查 Embedding，不验证向量库或文章同步；向量库使用下述独立入口。
 
-Embedding 调用成功不代表生产依赖通过安全审计。依赖版本以 [uv.lock](../../../agent/uv.lock) 为准，已知漏洞和可用修复版本请查看[静态检查](#静态检查入口)中 `dependency-audit` 的最新结果。
+Embedding 调用成功不代表生产依赖通过安全审计。依赖版本以 [uv.lock](../../../agent/uv.lock) 为准，已知漏洞和可用修复版本请查看[依赖审计](#开发-ci-与依赖审计)的最新报告。
 
 ### pgvector 最小闭环
 

@@ -17,10 +17,11 @@ from scyg_agent.redaction import sanitize
 
 
 class Mode(StrEnum):
-    """Select the complete local gate or the secret-free CI gate."""
+    """Only CI delegates dependency checks to an independent job."""
 
     FULL = "full"
     STATIC = "static"
+    CI = "ci"
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +50,7 @@ class Cleanup(Protocol):
 
 AGENT_ROOT: Final[str] = "agent"
 MODE_ARGUMENT_COUNT: Final[int] = 2
-USAGE: Final[str] = "usage: qa_agent.py [--mode full|static]"
+USAGE: Final[str] = "usage: qa_agent.py [--mode full|static|ci]"
 REQUIRED_TOPOLOGY_ENV: Final[tuple[str, ...]] = (
     "SCYG_POSTGRES_PASSWORD",
     "SCYG_POSTGRES_ADMIN_DATABASE_URL",
@@ -144,7 +145,7 @@ class AgentQa:
 
     def _preflight(self, mode: Mode) -> bool:
         """Reject missing tools or topology inputs before a false success."""
-        required_tools = ("uv",) if mode is Mode.STATIC else ("uv", "docker")
+        required_tools = ("uv", "docker") if mode is Mode.FULL else ("uv",)
         missing_tools = tuple(tool for tool in required_tools if not self.tool_exists(tool))
         if missing_tools:
             print(f"T32 topology prerequisites: missing tool(s): {', '.join(missing_tools)}")
@@ -161,10 +162,10 @@ class AgentQa:
                 return False
         return True
 
-    def _commands(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    def _commands(self, mode: Mode) -> tuple[tuple[str, tuple[str, ...]], ...]:
         """Return the static-safe Agent gate sequence."""
         uv = ("uv", "run", "--locked", "--no-sync")
-        return (
+        checks = (
             ("agent-contracts", (*uv, "scyg-agent-contracts", "check")),
             ("ruff-check", (*uv, "ruff", "check", ".")),
             ("ruff-format", (*uv, "ruff", "format", "--check", ".")),
@@ -176,12 +177,15 @@ class AgentQa:
             ("no-excuse", (*uv, "python", "scripts/check_no_excuse.py", "src", "tests")),
             ("scope-scan", (*uv, "python", "scripts/check_qa_scope.py")),
             ("secret-scan", (*uv, "python", "scripts/check_agent_secrets.py")),
-            (
-                "dependency-audit",
-                ("uv", "audit", "--preview-features", "audit-command", "--locked", "--no-dev"),
-            ),
-            ("deployment-contracts", (*uv, "pytest", "tests/deployment", "-q")),
         )
+        audit = (
+            "dependency-audit",
+            ("uv", "audit", "--preview-features", "audit-command", "--locked", "--no-dev"),
+        )
+        deployment = ("deployment-contracts", (*uv, "pytest", "tests/deployment", "-q"))
+        if mode is Mode.CI:
+            return (*checks, deployment)
+        return (*checks, audit, deployment)
 
     def _run_sequence(
         self,
@@ -203,7 +207,7 @@ class AgentQa:
             if not self._preflight(mode):
                 primary_failure = "T32 topology prerequisites"
             else:
-                primary_failure = self._run_sequence(self._commands())
+                primary_failure = self._run_sequence(self._commands(mode))
                 if primary_failure is None and mode is Mode.FULL:
                     primary_failure = self._run_sequence(
                         (
@@ -269,6 +273,9 @@ class AgentQa:
             if primary_failure != "T32 topology prerequisites":
                 print(f"agent QA primary failure: {primary_failure}")
             return 1
+        if mode is Mode.CI:
+            print("agent QA: CI checks passed; dependency audit runs separately")
+            return 0
         if mode is Mode.STATIC:
             print("agent QA: STATIC PASS")
         else:

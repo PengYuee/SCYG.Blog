@@ -32,21 +32,30 @@ tasks:
           sh -c 'command -v uv >/dev/null && test "$(uv --version | awk "{print \$2}")" = "{{.UV_VERSION}}"'
         platforms: [linux, darwin]
 
+  qa:agent:prepare:
+    internal: true
+    cmds:
+      - task: task:version:check
+      - task: uv:version:check
+      - task: agent:install
+
   qa:agent:
     desc: Run full Agent contract, quality, deployment and T32 topology gates
     cmds:
-      - task: task:version:check
-      - task: uv:version:check
-      - task: agent:install
+      - task: qa:agent:prepare
       - cmd: uv run --locked --no-sync --project agent python agent/scripts/qa_agent.py --mode full
 
   qa:agent:static:
-    desc: Run secret-free static Agent QA for CI only
+    desc: Run static Agent QA with strict dependency auditing
     cmds:
-      - task: task:version:check
-      - task: uv:version:check
-      - task: agent:install
+      - task: qa:agent:prepare
       - cmd: uv run --locked --no-sync --project agent python agent/scripts/qa_agent.py --mode static
+
+  qa:agent:ci:
+    desc: Run Agent checks paired with the independent CI dependency audit
+    cmds:
+      - task: qa:agent:prepare
+      - cmd: uv run --locked --no-sync --project agent python agent/scripts/qa_agent.py --mode ci
 
   contracts:generate:python:
     desc: Generate Python bindings before installing the Agent package

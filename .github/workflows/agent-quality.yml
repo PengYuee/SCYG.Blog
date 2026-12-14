@@ -1,6 +1,8 @@
 name: agent-quality
 
 on:
+  schedule:
+    - cron: "17 2 * * 1"
   push:
     branches: [main]
     paths:
@@ -37,12 +39,41 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-quality-${{ github.ref }}
+  group: agent-quality-${{ github.event_name == 'schedule' && 'weekly-audit' || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  dependency-audit:
+    name: Agent dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.13"
+      - name: Install pinned uv bootstrap
+        run: python -m pip install --disable-pip-version-check uv==0.11.28
+      - name: Audit production dependencies with time-limited development exceptions
+        working-directory: agent
+        run: |
+          uv sync --locked --no-dev --no-install-project
+          uv run --locked --no-sync python scripts/development_audit.py
+      - name: Retain unfiltered audit report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: agent-dependency-audit
+          path: ${{ runner.temp }}/agent-audit.json
+          if-no-files-found: error
+          retention-days: 30
+
   static-agent-qa:
     name: Secret-free Agent static QA
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -132,4 +163,4 @@ jobs:
           SCYG_AGENT_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
         run: |
           test -s "$SCYG_TEST_CONFIG_FILE"
-          task qa:agent:static
+          task qa:agent:ci
