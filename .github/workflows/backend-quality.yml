@@ -65,8 +65,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      # actions/checkout v7.0.0，来源：官方 release。
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -130,10 +129,19 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+      redis:
+        image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     env:
       QA_ADMIN_DSN: postgres://postgres:ci-only-password@127.0.0.1:5432/postgres?sslmode=disable
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           clean: true
@@ -157,6 +165,8 @@ jobs:
           EOF
           chmod 600 "$QA_CONFIG"
       - name: Run shared database gates
+        env:
+          PUBLIC_SEARCH_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
         run: task qa:database QA_CONFIG="$QA_CONFIG"
 
   image-quality:
@@ -168,7 +178,7 @@ jobs:
       SCYG_DATABASE_DSN: postgres://scyg_blog:ci-compose-only-password@postgres:5432/scyg_blog?sslmode=disable
       SCYG_AUTH_JWT_SECRET: ci-compose-only-jwt-secret-01234567890123456789
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           clean: true

@@ -188,6 +188,8 @@ qa:
 
 `postgres_admin_dsn` 必须连接 `postgres` 管理库。QA 管理账号需要同时具备 `CREATEDB` 和 `CREATEROLE`。QA 编排器创建并清理本次运行的临时数据库。
 
+`task qa:database` 和包含公共搜索的集成测试还需要 `PUBLIC_SEARCH_TEST_REDIS_URL` 指向独立测试 Redis。该变量由测试进程读取，不写入 `QA_CONFIG`。[Backend CI](../../../../.github/workflows/backend-quality.yml) 在数据库作业内启动临时 Redis，并将实际映射端口传给测试。
+
 Windows 下推荐使用正斜杠或绝对路径：
 
 ```powershell

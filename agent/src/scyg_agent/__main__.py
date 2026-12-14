@@ -9,8 +9,7 @@ from typing import Final, Protocol, final
 import anyio
 from pydantic import ValidationError
 
-from scyg_agent.cli_runtime import run_application
-from scyg_agent.composition import ProductionApplicationFactory
+from scyg_agent.cli_runtime import production_builder, run_application
 from scyg_agent.config import (
     ApplicationSettings,
     ConfigurationFileError,
@@ -166,7 +165,7 @@ def run(  # noqa: PLR0911 - 封闭 CLI 命令各自返回稳定退出码。
     except (ValidationError, ConfigurationFileError) as error:
         return _invalid_configuration_source(error)
     if command == ("--check",):
-        _ = ProductionApplicationFactory(settings).build()
+        _ = production_builder(settings).build()
         print(READY_MESSAGE)
         return 0
     if is_setup:

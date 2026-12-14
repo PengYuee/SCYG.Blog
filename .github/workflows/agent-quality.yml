@@ -45,14 +45,35 @@ jobs:
     name: Secret-free Agent static QA
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg17-bookworm@sha256:3e8b3adfd27b5707128f60956f62a793c3c9326ea8cfaf0eab7adccb5d700b21
+        env:
+          POSTGRES_PASSWORD: ci-only-postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           clean: true
           persist-credentials: false
-      - uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12.13"
       - uses: go-task/setup-task@01a4adf9db2d14c1de7a560f09170b6e0df736aa
@@ -66,5 +87,49 @@ jobs:
           SCYG_CONTRACTS_CUTOVER_BASE: ${{ inputs.cutover_base || vars.CONTRACTS_CUTOVER_BASE }}
           SCYG_CONTRACTS_CUTOVER_HEAD: ${{ inputs.cutover_head || vars.CONTRACTS_CUTOVER_HEAD }}
         run: task contracts:check
+      - name: Prepare isolated Agent test databases
+        working-directory: agent
+        env:
+          PGPORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          umask 077
+          uv sync --locked --no-install-project
+          PYTHONPATH=src uv run --locked --no-sync python - <<'PY'
+          import os
+          from pathlib import Path
+          from secrets import token_hex
+
+          import psycopg
+          from pydantic import SecretStr
+          from scyg_agent.config import load_settings
+          from scyg_agent.local_setup import setup_local_database
+
+          host = f"127.0.0.1:{int(os.environ['PGPORT'])}"
+          password = "ci-only-postgres"
+          admin = f"postgresql://postgres:{password}@{host}"
+          app = f"postgresql+asyncpg://scyg_agent:{token_hex(16)}@{host}"
+          normal = f"{app}/ci_normal"
+          settings = load_settings(Path("agent.toml.example"))
+          setup_local_database(settings.model_copy(update={"database_url": SecretStr(normal)}), password)
+
+          # 降级测试要求迁移库没有 checkpoint 对象，不能在这里重复运行 setup。
+          with psycopg.connect(f"{admin}/postgres", autocommit=True) as db:
+              db.execute("CREATE DATABASE ci_migration OWNER scyg_agent")
+          with psycopg.connect(f"{admin}/ci_migration") as db:
+              db.execute("CREATE EXTENSION vector")
+
+          (Path(os.environ["RUNNER_TEMP"]) / "test-agent.toml").write_text(
+              f'normal_database_url = "{normal}"\n'
+              f'migration_database_url = "{app}/ci_migration"\n'
+              f'admin_database_url = "{admin}/postgres"\n',
+              encoding="utf-8",
+          )
+          PY
       - name: Run static-safe Agent QA only
-        run: task qa:agent:static
+        env:
+          SCYG_TEST_CONFIG_FILE: ${{ runner.temp }}/test-agent.toml
+          SCYG_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
+          SCYG_AGENT_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
+        run: |
+          test -s "$SCYG_TEST_CONFIG_FILE"
+          task qa:agent:static

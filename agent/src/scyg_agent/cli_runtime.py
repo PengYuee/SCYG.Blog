@@ -1,16 +1,20 @@
 """CLI 唯一拥有的进程信号与生产生命周期运行器."""
 
+from __future__ import annotations
+
 import asyncio  # noqa: RUF100  # noqa: ANYIO_OK - Windows bridge 需要当前原生循环。
 import signal
 import sys
 from collections.abc import Callable, Coroutine
+from importlib import import_module
 from types import FrameType
-from typing import Protocol, final
+from typing import TYPE_CHECKING, Protocol, final, runtime_checkable
 
 import anyio
 
-from scyg_agent.composition import ProductionApplication, ProductionApplicationFactory
-from scyg_agent.config import ApplicationSettings
+if TYPE_CHECKING:
+    from scyg_agent.composition import ProductionApplication
+    from scyg_agent.config import ApplicationSettings
 
 
 @final
@@ -46,6 +50,22 @@ class ApplicationBuilder(Protocol):
     def build(self) -> ProductionApplication:
         """返回完整生产组件计划."""
         ...
+
+
+@runtime_checkable
+class _Composition(Protocol):
+    """生产装配模块供 CLI 使用的工厂入口."""
+
+    ProductionApplicationFactory: Callable[[ApplicationSettings], ApplicationBuilder]
+
+
+def production_builder(settings: ApplicationSettings) -> ApplicationBuilder:
+    """配置校验通过后再加载模型、向量库及 gRPC 组件."""
+    module = import_module("scyg_agent.composition")
+    if not isinstance(module, _Composition):
+        message = "Agent 生产装配入口不存在"
+        raise TypeError(message)
+    return module.ProductionApplicationFactory(settings)
 
 
 SignalWaiter = Callable[[ShutdownController], Coroutine[object, object, None]]
@@ -131,7 +151,7 @@ async def run_application(
     signal_waiter: SignalWaiter = wait_for_process_signal,
 ) -> None:
     """启动生产应用,等待关闭请求并屏蔽取消完成清理."""
-    resolved = builder or ProductionApplicationFactory(settings)
+    resolved = builder or production_builder(settings)
     application = resolved.build()
     lifecycle = application.lifecycle
     started = False

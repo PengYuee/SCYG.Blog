@@ -50,7 +50,9 @@ uv run --locked --no-sync pytest -q --cov=scyg_agent --cov-branch
 
 Python gRPC 绑定生成树为 `agent/src/scyg_agent/generated/proto/`；需要重新生成时，从仓库根执行 `task agent:install`，同时刷新已安装包。业务层不得使用生成类型作为 domain 类型。90% 分支覆盖门槛统计可独立测试的业务模块，具体范围统一维护在 `pyproject.toml` 的 `tool.coverage.report.omit`；真实 PostgreSQL、checkpoint、Provider 与构建路径另做端点或产物验收。
 
-未配置端点时，PostgreSQL 测试会明确跳过；静态成功不表示 Run owner、状态与幂等 SQL 已通过验收。完整验收必须提供共享测试配置，实际执行对应的 PostgreSQL 用例，不能以静态覆盖率替代数据库行为证据。
+[Agent CI](../../../.github/workflows/agent-quality.yml) 在作业内启动一次性 PostgreSQL（含 pgvector）和 Redis，不读取开发库配置，也不需要真实模型密钥。普通库 `ci_normal` 运行项目初始化流程；迁移库 `ci_migration` 只预装 `vector` 并由应用账号拥有，避免降级时因存在 checkpoint 表而被拒绝。
+
+本地运行同一组测试时，`SCYG_TEST_CONFIG_FILE` 指向[测试配置](../../../agent/tests/test-agent.toml.example)的本机副本，分别填写普通库、迁移库及管理员连接。`SCYG_TEST_REDIS_URL` 和 `SCYG_AGENT_REDIS_URL` 指向隔离 Redis，分别供公共策略测试和 CLI 子进程使用。测试会清表及降级，两个库必须独立且可丢弃，禁止使用开发库或生产库。缺少端点时相关用例会跳过，需检查跳过原因；覆盖率和依赖审计是独立的通过条件。
 
 生成物固定使用 LF，根 `.gitattributes` 对该目录强制 `eol=lf`，避免 Windows 检出换行导致字节级漂移。既有工作副本若已检出为 CRLF，重跑 `task agent:install` 后再执行 `check`，不手工修改绑定。原生生成与漂移检查需要 Node.js/npx 或 `SCYG_BUF_BIN` 指向的 Buf；有效 `BUF_TOKEN` 只适用于这些原生进程。当前 Docker 构建不接收宿主机 `BUF_TOKEN`，不能据此宣称容器生成支持 token，详见[合同生成与检查](README.md#合同生成与检查)。
 
