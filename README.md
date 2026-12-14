@@ -1,6 +1,8 @@
 # SCYG.Blog
 
-SCYG Blog 是包含浏览器应用、博客 API 和独立 Agent 服务的智能博客项目。
+SCYG Blog 是包含浏览器应用、APISIX 网关、博客 API 和独立 Agent 服务的智能博客项目。
+
+**目录**：[当前能力](#当前能力) · [快速开始](#快速开始) · [仓库与文档](#仓库与文档) · [许可证](#许可证)
 
 ## 当前能力
 
@@ -11,7 +13,7 @@ SCYG Blog 是包含浏览器应用、博客 API 和独立 Agent 服务的智能�
 
 ## 快速开始
 
-按[项目开发指南](docs/development.md)准备 Blog PostgreSQL，迁移并启动后端，再配置并启动前端。博客主路径不要求先运行 Agent；使用 AI 时还需启用 Blog 的 Agent 集成，并准备 Agent PostgreSQL、Redis 和可用 Provider，初始化与启动见 [Agent 入口](docs/services/agent/README.md)。
+按[项目开发指南](docs/development.md)准备 Blog PostgreSQL，启动 Blog、[APISIX 网关](docs/infrastructure/apisix.md)和前端。博客主路径不要求先运行 Agent；使用 AI 时还需启用 Blog 的 Agent 集成，并准备 Agent PostgreSQL、Redis 和可用 Provider，初始化与启动见 [Agent 入口](docs/services/agent/README.md)。
 
 启动后先验证公共阅读，再使用本地活动账号登录作者页面；保存测试内容会修改数据库。配置检查与实际业务验收不能互相替代。
 
@@ -20,6 +22,7 @@ SCYG Blog 是包含浏览器应用、博客 API 和独立 Agent 服务的智能�
 | 目录 | 职责 | 正式文档 |
 | --- | --- | --- |
 | frontend/ | Vue 浏览器应用 | [前端](docs/services/frontend/README.md) |
+| infrastructure/apisix/ | HTTP、SSE 和媒体统一入口 | [网关运行手册](docs/infrastructure/apisix.md) |
 | backend/ | Go 认证、内容和图片 API | [后端](docs/services/backend/README.md) |
 | agent/ | Python Agent 执行服务 | [Agent](docs/services/agent/README.md) |
 | contracts/ | protobuf/gRPC 源合同 | [协议目录](contracts/proto/) |

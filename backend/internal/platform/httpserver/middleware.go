@@ -121,7 +121,7 @@ func cors(origins []string) gin.HandlerFunc {
 			ctx.Header("Vary", "Origin")
 			ctx.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			ctx.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, If-Match, X-Request-ID, Idempotency-Key, Last-Event-ID")
-			ctx.Header("Access-Control-Expose-Headers", "Retry-After")
+			ctx.Header("Access-Control-Expose-Headers", "Retry-After, ETag, X-Request-ID")
 		}
 		if ctx.Request.Method == http.MethodOptions {
 			if _, ok := allowed[origin]; ok {

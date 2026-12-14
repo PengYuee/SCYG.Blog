@@ -100,7 +100,7 @@ flowchart TD
 - 当前页面仅对网络故障和临时 `503` 做有界自动恢复，最多三次，并尊重有效等待秒数；`400`、`401`、`404`、`409`、`429` 不进入自动重连循环。停止恢复后可查询状态或手动重连，而不是自动创建新任务。
 - 离开任务页、切换路由和关闭本地订阅只释放浏览器连接，不发送 Cancel。服务端可能继续运行、等待交互或产生成本。
 
-浏览器只连接 Blog；SSE 的传输方式、认证头、游标与 subscription-ready 技术细节见 [Agent 流式合同](../services/agent/streaming.md)，部署连接及超时参数见相应服务运行文档。
+浏览器经 [APISIX](../infrastructure/apisix.md#路由与传输) 访问 Blog，不直连 Agent。SSE 的传输方式、认证头、游标与 subscription-ready 技术细节见 [Agent 流式合同](../services/agent/streaming.md)。
 
 ## 取消与费用边界
 

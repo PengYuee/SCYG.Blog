@@ -1,0 +1,49 @@
+deployment:
+  role: data_plane
+  role_data_plane:
+    config_provider: yaml
+
+apisix:
+  node_listen: 9080
+  enable_admin: false
+  enable_control: false
+  enable_server_tokens: false
+  ssl:
+    enable: false
+  router:
+    http: radixtree_uri_with_parameter
+  status:
+    ip: 127.0.0.1
+    port: 7085
+
+plugins:
+  - request-id
+  - proxy-rewrite
+  - proxy-buffering
+# 只代理 HTTP；默认 TCP 插件中的 syslog 依赖未启用的 Prometheus。
+stream_plugins: []
+
+nginx_config:
+  worker_processes: 2
+  http:
+    # 没有前置 TCP 代理，不从外部 X-Real-IP 改写连接来源。
+    real_ip_from: ["unix:"]
+    # 请求体直接交给 Blog 执行各接口的限制并返回原有错误。
+    client_max_body_size: 0
+    client_body_timeout: 30s
+    send_timeout: 30s
+    access_log: /dev/stdout
+    access_log_format_escape: json
+    access_log_format: >-
+      {"time":"$time_iso8601","requestId":"$log_request_id",
+      "clientIp":"$remote_addr","method":"$request_method","path":"$uri",
+      "status":$status,"requestTime":$request_time,"upstream":"$upstream_addr",
+      "upstreamStatus":"$upstream_status","upstreamTime":"$upstream_response_time"}
+  http_configuration_snippet: |
+    map $sent_http_x_request_id $log_request_id {
+      ""      $apisix_request_id;
+      default $sent_http_x_request_id;
+    }
+  http_server_configuration_snippet: |
+    proxy_request_buffering off;
+    proxy_next_upstream off;

@@ -2,6 +2,8 @@
 
 本目录是 SCYG.Blog 正式文档的统一入口。读者从项目运行、服务开发或故障处理任务进入；源码、OpenAPI、Proto 与配置仍在各自职责目录。
 
+**目录**：[阅读路径](#阅读路径) · [现行、目标与历史](#现行目标与历史)
+
 ## 阅读路径
 
 | 任务 | 文档 |
@@ -9,6 +11,7 @@
 | 了解项目与当前能力 | [根 README](../README.md) |
 | 准备整套开发环境、启动与检查 | [项目开发指南](development.md) |
 | 了解服务关系、通信与数据归属 | [项目架构](architecture.md) |
+| 独立启动网关、联合部署、更新路由及回退 | [APISIX 网关运行手册](infrastructure/apisix.md) |
 | 理解完整业务流程、规则和状态 | [业务模块总览](modules/README.md)：[登录会话](modules/authentication.md)、[文章](modules/articles.md)、[分类标签](modules/taxonomy.md)、[文章图片](modules/article-images.md)、[AI 任务](modules/ai-assistance.md)、[公共 AI 搜索](modules/public-ai-search.md) |
 | 前端开发与部署 | [前端入口](services/frontend/README.md)、[架构](services/frontend/architecture.md)、[开发](services/frontend/development.md)、[运行](services/frontend/operations.md)、[设计系统](services/frontend/design.md) |
 | 后端开发与扩展 | [后端入口](services/backend/README.md)、[现行架构](services/backend/architecture/current-state-architecture.zh-CN.md)、[开发](services/backend/guides/backend-development.md)、[模块扩展](services/backend/guides/module-extension.md)、[协议扩展](services/backend/guides/protocol-integration-extension.md) |

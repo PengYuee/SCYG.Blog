@@ -4,7 +4,7 @@
 
 ## 当前运行路径
 
-Recipe AgentRunner 是唯一生产路径；Blog 是浏览器作者/匿名认证与 HTTP/SSE 入口，经内部 AgentControl 控制任务。BlogContent 按冻结 author/public 范围读取，生产 Tool 仍只开放读取。源码职责见 [架构](architecture.md)，流式合同见 [streaming](streaming.md)，公共额度与预算见 [公共搜索控制](public-search.md)。
+浏览器通过 APISIX 向 Blog 发起 HTTP 请求和 SSE 订阅。Blog 验证作者或匿名搜索凭证，经内部 AgentControl gRPC 控制任务。Agent 以 Recipe AgentRunner 为唯一生产执行路径；BlogContent 按冻结的 author/public 范围读取，生产工具仍只开放读取。源码职责见[架构](architecture.md)，流式合同见[流式说明](streaming.md)，公共额度与预算见[公共搜索控制](public-search.md)。
 
 ## 静态检查入口
 
@@ -58,7 +58,11 @@ Python gRPC 绑定生成树为 `agent/src/scyg_agent/generated/proto/`；需要�
 
 ## 本地拓扑
 
-独立 Agent 拓扑使用 `agent/compose.yaml`；Blog↔Agent 完整集成使用根 `compose.yaml`，配置步骤见[运行手册](operations.md#认证与内部网络边界)。两者分别从对应目录的 `.env.example` 创建未跟踪的 `.env`，填写必填值，并为并行实例设置不同的 `SCYG_COMPOSE_PROJECT_NAME` 和宿主端口。
+根据联调范围选择启动方式：
+
+- 本机运行前端、Blog 和 Agent，数据库与 Redis 已就绪：只需[独立启动 APISIX](../../infrastructure/apisix.md#独立启动)，公共搜索还需[核对可信代理](../../infrastructure/apisix.md#客户端地址)。
+- 需要容器化的完整后端：在仓库根目录按[联合部署](../../infrastructure/apisix.md#联合部署)启动网关、Blog、Agent 及依赖。内部地址见[运行手册](operations.md#认证与内部网络边界)。
+- 只验证 Agent 及其依赖：使用 `agent/compose.yaml`。以下命令从仓库根目录开始，前置配置和端口说明见[本地 Compose](README.md#本地-compose)。
 
 ```powershell
 Set-Location agent
@@ -77,7 +81,9 @@ docker compose down --remove-orphans
 task qa:agent
 ```
 
-完整门禁检查拓扑前置条件，执行静态门禁、根集成 Compose 及真实 JWT→Agent→Provider→持久结果/SSE 冒烟；它创建独立 QA 项目并在结束时清理自己的临时资源。静态门禁与完整门禁的运行结果应分别记录。
+完整门禁先检查前置条件并执行静态检查，再用根 Compose 创建独立 QA 项目。[业务冒烟](../../../agent/scripts/integration_smoke.py) 通过 `docker compose port apisix 9080` 获取宿主入口，经网关登录并创建作者任务，验证模型结果、幂等重放和 SSE 回放。它不依赖 Blog 的宿主端口，也不能替代[实时推送验证](../../infrastructure/apisix.md#检查与排障)。
+
+QA 项目结束时会清理自己的临时资源和卷。与已有根部署并行运行时，除项目名外还要避开已占用的宿主端口和代理网段。静态门禁与完整门禁的运行结果应分别记录。
 
 ## 配置和脱敏
 

@@ -1,6 +1,10 @@
 # SCYG Agent
 
-Agent 是 Python 3.12 服务，提供内部五 RPC 控制面、health HTTP、Worker 和持久执行。Recipe AgentRunner 是唯一生产路径；PostgreSQL 保存 Run、交互、持久事件与结果，Redis 服务 Worker 瞬时流及公共日额度/执行名额。Blog 是浏览器作者和匿名 HTTP/SSE 的唯一入口，不向 Agent 传递 service JWT。职责见 [架构](architecture.md)，公共控制见 [public-search](public-search.md)，验证入口见 [开发指南](development.md)。
+Agent 是 Python 3.12 服务，提供内部五 RPC 控制面、health HTTP、Worker 和持久执行。Recipe AgentRunner 是唯一生产路径；PostgreSQL 保存 Run、交互、持久事件与结果，Redis 服务 Worker 瞬时流及公共日额度/执行名额。
+
+浏览器通过 [APISIX](../../infrastructure/apisix.md) 访问 Blog 的 HTTP API 和事件流。Blog 验证作者或匿名搜索凭证，再通过内部 gRPC 调用 Agent，不传递 service JWT。Agent 的 HTTP 端口只提供健康检查。
+
+**目录**：[首次本机启动](#首次本机启动) · [合同生成与检查](#合同生成与检查) · [PostgreSQL 验收](#postgresql-验收) · [本地 Compose](#本地-compose) · [文档导航](#文档导航)
 
 作者任务与公共搜索的业务规则分别由 [AI 任务模块](../../modules/ai-assistance.md)和[公共 AI 搜索模块](../../modules/public-ai-search.md)维护；本入口及服务文档只保留运行、实现映射与验证要求。
 
@@ -78,13 +82,18 @@ docker compose config --quiet
 docker compose up --build --wait
 ```
 
-拓扑包含 PostgreSQL、Redis、一次性 `agent-setup` 和常驻 `agent`。setup 成功后启动服务；仅 PostgreSQL 与 health HTTP 宿主端口绑定 `127.0.0.1`，gRPC 不映射宿主。该独立拓扑需另备网络可达的 Blog gRPC；完整 Blog↔Agent 集成从仓库根使用 `compose.yaml`，按其中声明提供环境变量或本地 `.env`，Agent/Blog 的 gRPC 仅在 Compose 内部网络调用。Docker 检视者可以看到 Compose 环境配置，本地环境不要求加密配置。普通日志不应输出凭据。
+以上命令只启动 Agent 及其依赖，不启动 APISIX 或 Blog。PostgreSQL 和 Redis 健康、`agent-setup` 成功退出后，常驻 `agent` 启动。仅 PostgreSQL 与健康检查 HTTP 端口绑定宿主机 `127.0.0.1`，gRPC 不映射到宿主机。`SCYG_AGENT_BLOG_GRPC_TARGET` 必须填写容器可达的 Blog gRPC 地址，不能填网关地址。
+
+独立 Agent 的健康端口与 APISIX 默认都占用宿主机 `8080`。若两者需要同时运行，在 `agent/.env` 中将 `SCYG_AGENT_HTTP_PORT` 改为其他空闲端口。该端口只供健康检查，不是前端的 `serverUrl`。
+
+要从浏览器联调完整链路，请改用仓库根目录的[联合部署](../../infrastructure/apisix.md#联合部署)。Blog 与 Agent 的 gRPC 通信仅走 Compose 内部网络。Docker 检视者可以看到 Compose 环境配置，本地环境不要求加密配置。普通日志不应输出凭据。
 
 正常停止使用 `docker compose down --remove-orphans`。仅在确认要删除本地数据库状态时追加 `--volumes`；它不是日常停机命令。
 
 ## 文档导航
 
 - [架构](architecture.md)：当前组件、源码入口与集成边界。
+- [公共搜索控制](public-search.md)：匿名搜索额度和执行名额。
 - [流式合同](streaming.md)：内部 gRPC、Blog 透明 SSE、opaque cursor、ready 与成功幂等行为。
 - [开发指南](development.md)：质量检查、配置与初始化。
 - [运行手册](operations.md)：运行前检查、故障处理与关闭。

@@ -23,7 +23,7 @@ func Test_HTTPServer_configuration_applies_MaxHeaderBytes_without_pointer_exposu
 	}
 }
 
-func TestPublicRetryAfterIsReadableFromAllowedBrowserOrigin(t *testing.T) {
+func TestAllowedBrowserOriginCanReadRetryAfterETagAndRequestID(t *testing.T) {
 	server, _ := testServer(t, func(router *gin.Engine) error {
 		router.GET("/limited", func(ctx *gin.Context) {
 			ctx.Header("Retry-After", "20")
@@ -35,7 +35,10 @@ func TestPublicRetryAfterIsReadableFromAllowedBrowserOrigin(t *testing.T) {
 	request.Header.Set("Origin", "https://allowed.example")
 	response := httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, request)
-	if response.Code != http.StatusTooManyRequests || response.Header().Get("Access-Control-Expose-Headers") != "Retry-After" || response.Header().Get("Retry-After") != "20" {
+	if response.Code != http.StatusTooManyRequests || response.Header().Get("Retry-After") != "20" {
 		t.Fatalf("browser cannot consume rate-limit wait: %d %v", response.Code, response.Header())
+	}
+	if got := response.Header().Get("Access-Control-Expose-Headers"); got != "Retry-After, ETag, X-Request-ID" {
+		t.Fatalf("unexpected exposed response headers: %q", got)
 	}
 }

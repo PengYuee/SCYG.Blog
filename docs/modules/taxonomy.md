@@ -64,7 +64,7 @@ HTTP 字段使用 `menu`，当前内部持久化名称为 `meun`。它表示非�
 
 图片在创建时可不设置或为 `null`。PATCH 省略 `image` 保持原值，显式 `image: null` 清空地址，字符串替换地址。服务端只检查 UTF-8、最多 512 个 Unicode 字符和无控制字符，不抓取文件、不检测可达性、不承诺地址已经存在，也不创建受管正文图片记录；当前也不做 HTTP(S) URL 格式校验或将空字符串归一化成 `null`。
 
-前端分类字典适配器另有图片 URL 边界：相对路径相对于配置的 Blog `serverUrl` 解析，绝对地址仅接受 HTTP(S)，拒绝 `//` 协议相对地址及其他协议。这是展示／解析约束，不是后端保存地址时已验证的保证。非法地址可能使适配器报解析失败，不能把它与“有效地址但图片加载失败”混为一谈。
+前端分类字典适配器以 [运行时配置](../services/frontend/operations.md#运行时配置契约)中的网关地址 `serverUrl` 解析相对图片路径。绝对地址仅接受 HTTP(S)，拒绝 `//` 协议相对地址及其他协议。这是展示／解析约束，不是后端保存地址时已验证的保证。非法地址可能使适配器报解析失败，不能把它与“有效地址但图片加载失败”混为一谈。
 
 卡片仅在有图片地址且加载未失败时展示图片；未配置和加载失败都会落到同一个图片占位。看到占位不能反推分类一定未配置图片；应先检查 API 的 `image`，再检查浏览器请求。相关实现见 [article_type_service.go](../../backend/internal/modules/content/taxonomy/article_type_service.go) 的 `PatchArticleType`、[article_type_tag_validation.go](../../backend/internal/modules/content/taxonomy/article_type_tag_validation.go) 的 `parseImage`／`parseMeun`、[api.ts](../../frontend/src/types/api.ts) 的 `normalizeImageUrl` 和 [ArticleCard.vue](../../frontend/src/components/article/ArticleCard.vue)。
 

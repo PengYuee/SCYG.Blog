@@ -1,14 +1,16 @@
 # Agent gRPC 与 Blog 流式合同
 
+**目录**：[适用范围](#适用范围) · [当前传输表面](#当前传输表面) · [透明 SSE](#透明-sse-与-opaque-cursor) · [控制操作](#控制操作的业务引用) · [验证边界](#验证边界)
+
 ## 适用范围
 
-本文描述浏览器流式边界；Blog 是作者 JWT、匿名搜索凭证与业务 HTTP 的唯一入口，Agent HTTP 仅提供 health。内部协议以 [AgentControlService](../../../contracts/proto/scyg/agent/v1/agent_control_service.proto) 为准，帧编码以 [event_subscription.py](../../../agent/src/scyg_agent/application/event_subscription.py) 为准。
+本文描述从浏览器到 Agent 的流式订阅。APISIX 是对外 HTTP/SSE 入口，Blog 验证作者 JWT 或匿名搜索凭证并建立内部 gRPC 订阅，Agent HTTP 仅提供健康检查。内部协议以 [AgentControlService](../../../contracts/proto/scyg/agent/v1/agent_control_service.proto) 为准，帧编码以 [event_subscription.py](../../../agent/src/scyg_agent/application/event_subscription.py) 为准。
 
 ## 当前传输表面
 
 Agent 内部 gRPC 提供 CreateRun、GetRun、StreamRunEvents、ResumeRun、CancelRun。四个 unary RPC 返回同一 Run 合同，流 RPC 返回完整 SSE 帧；可信请求明确携带主体及内容范围，应用门面逐次核对持久 owner 和范围，不使用 Run JWT 或 service JWT。
 
-Agent HTTP 只有 /health/live 和 /health/ready，浏览器只连接 Blog。作者/匿名的入口与业务差异分别见 [AI 任务](../../modules/ai-assistance.md)和[公共搜索](../../modules/public-ai-search.md)；HTTP 路径、安全方案和状态码以 [OpenAPI](../../../backend/api/openapi.yaml)为准。
+Agent HTTP 只有 /health/live 和 /health/ready。浏览器经 [APISIX](../../infrastructure/apisix.md#路由与传输) 订阅 Blog 的事件流；网关关闭响应缓冲，不解释游标、不替客户端重连。作者/匿名的入口与业务差异分别见 [AI 任务](../../modules/ai-assistance.md)和[公共搜索](../../modules/public-ai-search.md)；HTTP 路径、安全方案和状态码以 [OpenAPI](../../../backend/api/openapi.yaml)为准。
 
 ## 透明 SSE 与 opaque cursor
 

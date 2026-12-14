@@ -1,5 +1,7 @@
 # Agent 服务运行手册
 
+**目录**：[适用范围](#适用范围) · [运行前检查](#运行前检查) · [认证与网络](#认证与内部网络边界) · [文章同步](#文章同步与补发) · [SSE 重连](#sse-重连与流过期) · [租约与关闭](#租约恢复和受控关闭) · [Provider 故障](#provider-故障) · [checkpoint 兼容性](#checkpoint-兼容性) · [扩容](#扩容触发条件) · [完整门禁](#完整门禁与运行证据)
+
 ## 适用范围
 
 本手册面向 Agent 单进程、PostgreSQL 真相库/checkpoint，以及 Redis 流和公共额度/执行租约。Blog 承接作者 JWT、独立匿名凭证、业务 HTTP 与透明 SSE，Agent 仅提供内部 gRPC 和 health HTTP；组件职责见 [架构](architecture.md)，公共控制配置与故障边界见 [public-search](public-search.md)。
@@ -20,7 +22,9 @@ Blog 管理作者登录 JWT 和独立用途的匿名搜索凭证。Agent 不承�
 
 本地 [Agent Compose](../../../agent/compose.yaml) 只映射 PostgreSQL 与 health HTTP 的 loopback 端口，不映射 Agent gRPC；根 [Compose](../../../compose.yaml) 提供 Blog↔Agent 集成，Blog 指向 `agent:9090`，Agent 指向 `blog:9091`，两个 gRPC 端口均不映射宿主。运行 JWT 的旧公钥挂载及环境变量已不属于当前配置。
 
-根集成拓扑使用根 `.env.example`，独立 Agent 拓扑使用 `agent/.env.example`，两者的数据库主机名与 Blog 配置不同，不互换模板。根目录运行 `Copy-Item .env.example .env`，填写其中必填值后执行 `docker compose up --build --wait`。本机 Provider 的容器 URL 使用 `host.docker.internal`；模型名称须来自该 Provider 的实际支持列表。
+根集成拓扑使用根 `.env.example`，独立 Agent 拓扑使用 `agent/.env.example`，两者的数据库主机名与 Blog 配置不同，不互换模板。仅在根 `.env` 不存在时运行 `Copy-Item .env.example .env`，填写必填值后按[网关联合部署](../../infrastructure/apisix.md#联合部署)启动。本机 Provider 的容器 URL 使用 `host.docker.internal`；模型名称须来自该 Provider 的实际支持列表。
+
+联合部署的业务冒烟从 `apisix:9080` 的宿主映射发现入口。Blog 的 `/ready` 必须在该入口返回 `404`；容器内健康检查仍直连各自服务。网关不转发 Agent HTTP，也不参与内部 gRPC。
 
 根拓扑先以一次性 `blog-setup` 和 `agent-setup` 完成各自数据库初始化，两个任务成功后才启动对应常驻服务。Blog 初始化复用镜像内 `/migrate -config= up`；重复启动应用尚未完成的迁移，不清除已有业务数据。Blog 常驻进程仍只检查迁移版本，不自动修改 schema。
 

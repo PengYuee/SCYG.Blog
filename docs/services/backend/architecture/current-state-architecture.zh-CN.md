@@ -1,5 +1,7 @@
 # Go 后端当前架构
 
+**目录**：[范围与运行现状](#范围与运行现状) · [目录边界](#目录边界与新增功能落点) · [可执行入口](#可执行入口) · [启动与关闭](#组合启动与关闭) · [配置](#配置责任与边界) · [HTTP 与 OpenAPI](#http-与-openapi) · [内容模块](#content-模块边界) · [持久化](#postgresql迁移与文章图片) · [容器与门禁](#容器compose-与质量门禁) · [未来能力](#明确排除的未来能力) · [Source of truth](#source-of-truth)
+
 ## 范围与运行现状
 
 后端是独立部署的 modular monolith，提供 REST over HTTP，包含 content 与 identity 模块，数据归后端拥有并存放 PostgreSQL，文章图片使用本地文件系统。启用 Agent 集成时，Blog 通过 AgentControl gRPC 调用 Agent，并在同一内部 listener 提供 BlogContent 和 ArticleIndexSourceService gRPC。
@@ -120,6 +122,9 @@ public_search 的 Redis 地址、环境前缀、凭证期限、输入限制、GC
 `article_index` 独立控制通知与差异补发，默认关闭；Stream、每日 UTC 时刻、分页大小和单次投递时限见 [配置模板](../../../../backend/config.example.yaml)，支持对应 `SCYG_ARTICLE_INDEX_*` 环境变量，并复用 `public_search.redis_url`。内部索引回源和确认服务与 BlogContent 一起受 `agent.enabled` 控制；完整索引消费还需启用并配置 Agent，不能只打开 Blog 发布开关。
 
 ## HTTP 与 OpenAPI
+
+项目统一入口为 [APISIX](../../../infrastructure/apisix.md)。Blog 校验并复用请求编号，处理 CORS 预检、身份认证、业务错误和请求体限制。公共搜索以可信代理解析后的客户端地址限频；响应头和 SSE 帧通过网关返回浏览器。健康检查和开发文档只从 Blog 自身访问。
+
 [`api/openapi.yaml`](../../../../backend/api/openapi.yaml) 是 REST API 契约的唯一所有者。生成的绑定和传输模型位于 [`internal/generated/openapi`](../../../../backend/internal/generated/openapi)，REST 内容 handler 在边界处把生成 DTO、multipart、`ETag`/`If-Match` 和 RFC 9457 错误映射为 article、taxonomy、image 与 application 的协议无关命令、查询和结果类型。运行时文档由 [`internal/transport/rest/apidocs`](../../../../backend/internal/transport/rest/apidocs) 提供 `/docs`、`/openapi.yaml` 和 `/docs/assets/scalar.js`；Scalar 资产自托管，不依赖运行时 CDN。
 
 `application.ArticleQueries` 在只读 RepeatableRead 事务内读取文章和分类。`application.ArticleCommands` 在写事务提交前锁定并装配分类摘要。两者共用分类装配逻辑，REST mapper 只做协议转换。失败时的业务结果见[文章管理](../../../modules/articles.md)，受管图片识别与引用规则见[文章图片](../../../modules/article-images.md)。
@@ -168,7 +173,7 @@ PostgreSQL 连接由 [database.go](../../../../backend/internal/platform/databas
 
 [`compose.yaml`](../../../../backend/compose.yaml) 运行 PostgreSQL、一次性 migrate 和 API。API 等待 PostgreSQL 健康及迁移成功，使用只读根文件系统、有限的 `/tmp`、去除 capabilities 和非特权安全选项；初始化流程见[开发指南](../guides/backend-development.md#6-配置和-qa-数据库)。运行配置使用 `SCYG_` 环境变量注入。
 
-仓库根 [`compose.yaml`](../../../../compose.yaml) 是 Blog↔Agent 联合集成定义，使用根构建上下文；Blog 等待自身数据库及初始化就绪，不依赖 Agent 在线。AgentControl 与 BlogContent 使用 Compose 内部地址，gRPC 端口不发布到宿主机；该集成定义不同于后端自身容器门禁。
+仓库根 [`compose.yaml`](../../../../compose.yaml) 是联合集成定义，使用根构建上下文；Blog 等待自身数据库及初始化就绪，不依赖 Agent 在线。APISIX 通过专网访问 `blog:8080`，Blog 仅信任该网关 IP。Blog HTTP 和内部 gRPC 端口均不发布到宿主机；该集成定义不同于后端自身容器门禁。
 
 根工作流 [`backend-quality.yml`](../../../../.github/workflows/backend-quality.yml) 把质量门禁分成三组：静态与生成物门禁，数据库迁移 roundtrip、integration 和 E2E，容器 smoke、SBOM 与高危漏洞扫描。对应本地任务聚合在 [`Taskfile.yml`](../../../../backend/Taskfile.yml)。这些是当前仓库声明的质量检查入口，不表示本文执行过这些命令。
 

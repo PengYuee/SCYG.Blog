@@ -21,7 +21,7 @@
 
 - 安装 Node.js 与 pnpm；仓库通过 `package.json#packageManager` 固定 `pnpm@10.13.1`。
  - 本地端到端测试统一调用 Microsoft Edge，Playwright 配置不根据 CI 环境变量切换浏览器。执行前需要确认本机已安装 Edge。
-- 公共页面联调需要 `public/config.json` 中的后端地址可访问。
+- 公共页面联调需要 Blog 和 APISIX，不要求启动 Agent。启动顺序见[项目开发指南](../../development.md#博客最短启动顺序)。
 
 仓库没有独立的 Node.js 版本文件。若团队需要固定 Node.js 版本，应新增统一工具链约束，而不是只在本文记录一个易漂移的数字。
 
@@ -34,7 +34,7 @@ pnpm install
 pnpm dev
 ```
 
-`public/config.json` 默认指向 `http://127.0.0.1:8080`。需要连接其他后端时，直接修改该文件中的 `serverUrl`；配置会在应用挂载前加载，不需要把地址编译进 TypeScript。
+`public/config.json` 的 `serverUrl` 默认指向 APISIX（`http://127.0.0.1:8080`）。本机 Blog 改用 `8082` 后，前端仍保留 `8080`，这样已有正文中的绝对图片地址也能继续访问。切换环境时填写目标网关的公开地址，不填容器服务名。配置在应用挂载前加载，不需要把地址编译进 TypeScript。
 
 配置必须是严格 JSON 对象：
 
@@ -50,7 +50,7 @@ pnpm dev
 
 作者界面使用后端真实认证，不需要 Vite 环境开关。开始联调前：
 
-1. 确认 `public/config.json` 的 `serverUrl` 指向已启用认证的后端。
+1. 确认通过 `serverUrl` 能访问 `/api/v1/articles`，且网关上游是本次联调的 Blog。
 2. 在后端数据库准备可登录的活动用户；前端不内置用户名或密码。
 3. 打开 `/login`，成功后返回原作者地址或默认写作台。
 
@@ -206,7 +206,7 @@ pnpm test:e2e:production
 
 生产认证验收位于 `tests/e2e/t13/auth-session.spec.ts`，覆盖登录成功与失败、深链返回、Bearer 注入、刷新恢复、本地退出和会话过期；受保护请求返回 `401` 后清除会话，下一次作者导航重新要求登录。共享读取 fixture 自动安装意外非 GET 请求阻断器；专用登录 mock 仅接受 POST，分类 `401` mock 仅接受 GET，其他方法交回阻断器。接口响应使用受控 fixture，不能替代活动用户对真实后端的文章保存与图片上传联调。
 
-AI 确定性 Edge 场景位于 `tests/e2e/ai-workflows.spec.ts`，验证独立匿名身份、主题及三类写作回应；这些隔离 fixture 不替代真实 Blog→Agent→Provider 验收。真实验收还须观察实际 Run、SSE、模型结果、待交互响应、取消与账号隔离，并回归文章、草稿、图片和分类标签。
+AI 确定性 Edge 场景位于 `tests/e2e/ai-workflows.spec.ts`，验证独立匿名身份、主题及三类写作回应。这些隔离 fixture 不替代浏览器经 APISIX、Blog 和 Agent 调用真实 Provider 的验收。真实验收还须观察实际 Run、SSE、模型结果、待交互响应、取消与账号隔离，并回归文章、草稿、图片和分类标签。
 
 ## 常见失败
 
@@ -216,7 +216,7 @@ AI 确定性 Edge 场景位于 `tests/e2e/ai-workflows.spec.ts`，验证独立�
 
 ### 公共页面请求失败
 
-确认后端正在运行、`serverUrl` 指向正确基础地址，并检查浏览器跨域错误。请求适配器会在该地址下访问其声明的 API 路径。
+先在浏览器 Network 中核对请求是否发往 `serverUrl`，再按[网关排障步骤](../../infrastructure/apisix.md#检查与排障)检查 APISIX 与 Blog 的连通性。若预检被拒绝，核对 Blog 允许的前端来源，不在网关重复配置 CORS。
 
 ### 作者地址跳回登录页
 

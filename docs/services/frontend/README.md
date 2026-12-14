@@ -1,6 +1,6 @@
 # SCYG Blog 前端服务
 
-前端源码位于仓库的 [`frontend/`](../../../frontend/) 目录，是 SCYG Blog 的浏览器端单页应用。应用使用 Vue 3、TypeScript、Vite、Pinia 和 Vue Router，面向桌面端公共阅读场景，并通过浏览器运行时配置连接后端 HTTP API。
+前端源码位于仓库的 [`frontend/`](../../../frontend/) 目录，是使用 Vue 3、TypeScript、Vite、Pinia 和 Vue Router 的桌面浏览器单页应用。浏览器通过 APISIX 访问 Blog 的 HTTP API、媒体资源和 SSE 事件流。
 
 公共阅读与作者界面均可在生产环境使用。真实登录、Bearer 会话恢复和本地退出由 [`auth-session.ts`](../../../frontend/src/services/auth-session.ts) 提供，作者读写通过 [`author-runtime.ts`](../../../frontend/src/services/author-runtime.ts) 连接真实管理 API；不需要非生产环境开关。管理后台尚未启用。
 
@@ -15,14 +15,14 @@
 
 ## 最短启动路径
 
-`frontend/package.json` 固定使用 `pnpm@10.13.1`。在仓库的 `frontend/` 目录执行：
+真实联调先按[项目开发指南](../../development.md#博客最短启动顺序)启动 Blog 和 APISIX。`frontend/package.json` 固定使用 `pnpm@10.13.1`。在仓库的 `frontend/` 目录执行：
 
 ```powershell
 pnpm install
 pnpm dev
 ```
 
-开发服务器启动后访问终端输出的本地地址。应用挂载前会读取 [`frontend/public/config.json`](../../../frontend/public/config.json)，其中 `serverUrl` 必须是可访问的 HTTP(S) 后端地址：
+开发服务器启动后访问终端输出的本地地址。应用挂载前读取 [`frontend/public/config.json`](../../../frontend/public/config.json)。`serverUrl` 是浏览器可访问的网关地址，本地开发沿用默认值：
 
 ```json
 {

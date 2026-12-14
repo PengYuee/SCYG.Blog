@@ -1,6 +1,19 @@
 name: ${SCYG_COMPOSE_PROJECT_NAME:-scyg-blog-agent}
 
 services:
+  apisix:
+    extends:
+      file: ./infrastructure/apisix/compose.yaml
+      service: apisix
+    environment:
+      BLOG_UPSTREAM: blog:8080
+    depends_on:
+      blog:
+        condition: service_healthy
+    networks:
+      blog-proxy:
+        ipv4_address: &gateway_ip "${SCYG_GATEWAY_IP:-172.30.80.2}"
+
   blog-db:
     image: postgres:17.5@sha256:aadf2c0696f5ef357aa7a68da995137f0cf17bad0bf6e1f17de06ae5c769b302
     environment:
@@ -73,6 +86,7 @@ services:
       SCYG_AUTH_JWT_SECRET: ${SCYG_AUTH_JWT_SECRET:?Set Blog JWT signing secret}
       SCYG_HTTP_HOST: 0.0.0.0
       SCYG_HTTP_PORT: "8080"
+      SCYG_HTTP_TRUSTED_PROXIES: *gateway_ip
       SCYG_DOCS_ENABLED: "false"
       SCYG_AGENT_ENABLED: "true"
       SCYG_AGENT_TARGET: agent:9090
@@ -94,8 +108,9 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:${SCYG_API_PORT:-8080}:8080"
+    networks:
+      - default
+      - blog-proxy
     read_only: true
     volumes:
       - article-images:/app/data/article-images
@@ -182,6 +197,12 @@ services:
     security_opt: [no-new-privileges:true]
     stop_grace_period: 40s
     restart: unless-stopped
+
+networks:
+  blog-proxy:
+    ipam:
+      config:
+        - subnet: "${SCYG_GATEWAY_SUBNET:-172.30.80.0/28}"
 
 volumes:
   blog-data:

@@ -1,24 +1,28 @@
 # 项目架构
 
-SCYG.Blog 包含 Vue 浏览器应用、Go Blog API 与 Python Agent。浏览器通过 Blog 使用博客、作者功能与 AI 工作台；访客公共 AI 搜索使用独立匿名身份，作者 AI 沿现有登录会话授权。
+浏览器经 APISIX 访问 Go Blog API，使用博客、作者功能与 AI 工作台。Blog 通过内部 gRPC 连接 Python Agent；访客公共 AI 搜索使用独立匿名身份，作者 AI 沿现有登录会话授权。
+
+**目录**：[服务与合同](#服务与合同) · [数据与身份归属](#数据与身份归属) · [实现与验收边界](#实现与验收边界)
 
 ## 服务与合同
 
 | 对象 | 职责与权威入口 |
 | --- | --- |
 | frontend | 公共阅读、真实登录、作者编辑、AI 工作台及匿名搜索；[服务文档](services/frontend/README.md) |
+| APISIX | 统一转发 API、SSE 和媒体请求，传递来源地址与请求编号，记录访问日志；[网关运行手册](infrastructure/apisix.md) |
 | backend | 用户认证、内容与图片业务、浏览器 HTTP/SSE 边界和内部 BlogContent gRPC；REST 以 [OpenAPI](../backend/api/openapi.yaml)为准；[现行架构](services/backend/architecture/current-state-architecture.zh-CN.md) |
 | agent | 内部 gRPC 控制面、health HTTP、Worker、Recipe 执行与恢复；[服务架构](services/agent/architecture.md) |
 | contracts | [protobuf/gRPC 源合同](../contracts/proto/)；合同存在不代表调用端已实现 |
 
 ```mermaid
 flowchart LR
-    Web[浏览器] -->|HTTP / SSE| Blog[Blog API]
+    Web[浏览器] -->|HTTP / SSE| Gateway[APISIX]
+    Gateway -->|HTTP / SSE| Blog[Blog API]
     Blog -->|AgentControlService gRPC| Agent[Agent]
-    Agent -->|BlogContentService gRPC| Blog
+    Agent -->|BlogContent / ArticleIndexSource gRPC| Blog
 ```
 
-Blog 是浏览器 AI 业务的唯一入口；Agent HTTP 只提供健康检查。两个内部 gRPC 服务分别负责 Run 控制和 Blog 业务调用，不供浏览器直接访问。Agent 独立连接自己的 PostgreSQL、Redis 和模型 Provider。
+APISIX 是对外业务入口，Blog 仍负责浏览器认证、授权、CORS、业务限流和 HTTP/SSE 与 gRPC 之间的转换。Run 控制、Blog 业务调用和索引回源均不经过网关。Agent HTTP 只提供健康检查。Agent 独立连接自己的 PostgreSQL、Redis 和模型 Provider。
 
 完整业务说明从[模块总览](modules/README.md)进入：登录与会话、文章、分类标签、正文图片、AI 任务和公共搜索。下列数据及身份说明只界定服务归属，不替代各模块规则。
 

@@ -1,4 +1,4 @@
-"""Exercise real Blog JWT -> Agent RPC -> provider -> durable result and SSE."""
+"""Exercise APISIX -> Blog JWT -> Agent RPC -> provider -> durable result and SSE."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import time
+from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
@@ -15,6 +16,10 @@ import httpx
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+
+class SmokeArguments(argparse.Namespace):
+    compose_project: str | None = None
 
 
 def request_json(
@@ -35,7 +40,11 @@ def request_json(
         headers=headers,
         timeout=30,
     )
-    response.raise_for_status()
+    _ = response.raise_for_status()
+    return response_json(response)
+
+
+def response_json(response: httpx.Response) -> dict[str, object]:
     value = cast("object", response.json())
     if not isinstance(value, dict):
         message = "Expected a JSON object from the real service"
@@ -49,6 +58,10 @@ def expect_error(status: int, operation: Callable[[], object]) -> None:
     except httpx.HTTPStatusError as error:
         if error.response.status_code != status:
             message = f"Expected HTTP {status}, received {error.response.status_code}"
+            raise RuntimeError(message) from None
+        request_id = error.response.headers["X-Request-ID"]
+        if not request_id or response_json(error.response).get("requestId") != request_id:
+            message = "The HTTP error and its response header must share one request ID"
             raise RuntimeError(message) from None
         return
     message = f"Expected HTTP {status}, but the request succeeded"
@@ -65,8 +78,8 @@ def collect_frames(
         headers["Last-Event-ID"] = cursor
     frames: list[tuple[str, bytes]] = []
     with client.stream("GET", path, headers=headers) as response:
-        response.raise_for_status()
-        if response.headers.get("content-type", "").split(";", 1)[0] != "text/event-stream":
+        _ = response.raise_for_status()
+        if response.headers["content-type"].split(";", 1)[0] != "text/event-stream":
             message = "Expected the real SSE response"
             raise RuntimeError(message)
         pending = bytearray()
@@ -81,7 +94,7 @@ def collect_frames(
                 frame.extend(line)
                 if line.startswith(b"id:"):
                     event_id = line[3:].strip().decode("ascii")
-                if line in (b"\n", b"\r\n"):
+                if bytes(line) in (b"\n", b"\r\n"):
                     if event_id:
                         frames.append((event_id, bytes(frame)))
                     frame.clear()
@@ -118,8 +131,8 @@ def verify_frames(client: httpx.Client, events_path: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compose-project")
-    arguments = parser.parse_args()
+    _ = parser.add_argument("--compose-project")
+    arguments = parser.parse_args(namespace=SmokeArguments())
     base = os.environ.get("SCYG_BLOG_HTTP_BASE_URL")
     if arguments.compose_project:
         root = Path(__file__).resolve().parents[2]
@@ -132,8 +145,8 @@ def main() -> None:
                 "-f",
                 "compose.yaml",
                 "port",
-                "blog",
-                "8080",
+                "apisix",
+                "9080",
             ),
             cwd=root,
             capture_output=True,
@@ -142,7 +155,7 @@ def main() -> None:
             timeout=30,
         ).stdout.strip()
         if not endpoint or "\n" in endpoint:
-            message = "Expected one published Blog HTTP endpoint"
+            message = "Expected one published APISIX HTTP endpoint"
             raise RuntimeError(message)
         base = f"http://{endpoint}"
     if base is None:
@@ -155,6 +168,9 @@ def main() -> None:
         }
     ).encode()
     with httpx.Client(base_url=base, timeout=30) as client:
+        if arguments.compose_project and client.get("/ready").status_code != HTTPStatus.NOT_FOUND:
+            message = "The gateway must not expose Blog readiness"
+            raise RuntimeError(message)
         login = request_json(client, "/api/v1/auth/login", body=credentials)
         token = str(login["accessToken"])
         key = str(uuid4())

@@ -4,7 +4,9 @@
 
 ## 范围与当前状态
 
-本文依据组合根、传输层和运行配置描述当前实现，不替代具体环境的验收证据。Agent 内部 gRPC、health HTTP 与 Worker 在同一 Python 进程运行；Blog 是浏览器业务、作者 JWT 和独立匿名搜索凭证的唯一入口，不向 Agent 传递 service JWT。
+本文依据组合根、传输层和运行配置描述当前实现，不替代具体环境的验收证据。Agent 内部 gRPC、health HTTP 与 Worker 在同一 Python 进程运行。
+
+APISIX 接收浏览器的 HTTP/SSE 请求并转发给 Blog。Blog 验证作者 JWT 或独立匿名搜索凭证，将可信主体和内容范围传给 Agent，不传递 service JWT。Blog 与 Agent 的双向 gRPC 调用不经过 APISIX。
 
 整体服务关系见[项目架构](../../architecture.md)。本页维护 Agent 内部职责与承载映射；业务规则由 [AI 任务](../../modules/ai-assistance.md)及[公共搜索](../../modules/public-ai-search.md)维护。HTTP 与游标技术合同见[流式说明](streaming.md)，配置和启动见[服务入口](README.md)与[开发指南](development.md)。
 
@@ -32,7 +34,7 @@ Agent 不直接访问 Blog 数据库，也不持有 Blog DSN。Blog 拥有文章
 
 客户端只选择搜索、写作、润色或聊天。创建任务时，服务端保存 Recipe、版本、模型档位、输入摘要和内容范围。Worker 认领新任务和恢复任务后都调用 `AgentRunner.execute`。运行器先核对输入快照；档位缺失或与配方不符时，任务以输入校验失败结束，不调用模型。已有检查点时，运行器读取持久化的交互回应，继续原任务。
 
-Worker 执行前在 Redis 登记本次尝试，登记失败会阻止执行。PostgreSQL 接受结果后，Worker 只发布一条终态或等待交互通知，发布失败不改写结果。浏览器 SSE 由 gRPC 应用门面读取 PostgreSQL 持久事件，编码完整帧后由 Blog 透明转发，详见[流式合同](streaming.md)。
+Worker 执行前在 Redis 登记本次尝试，登记失败会阻止执行。PostgreSQL 接受结果后，Worker 只发布一条终态或等待交互通知，发布失败不改写结果。Agent 从 PostgreSQL 读取持久事件并编码为完整 SSE 帧，通过 gRPC 交给 Blog，再经 APISIX 转发给浏览器，详见[流式合同](streaming.md)。
 
 默认 Worker 总容量为 `worker_concurrency = 4`，以[配置模板](../../../agent/agent.toml.example)为准。失去 lease 的 Worker 不得提交终态；正常关闭应使用进程的有界 drain，不能把杀进程作为常规停机。
 

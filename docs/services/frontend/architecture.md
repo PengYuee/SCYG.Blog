@@ -19,14 +19,15 @@
 
 ## 系统上下文
 
-前端是由浏览器运行的 Vue 单页应用。静态托管方交付构建产物和运行时配置，浏览器根据配置直接访问后端 HTTP API。
+前端是由浏览器运行的 Vue 单页应用。静态托管方交付构建产物和运行时配置，浏览器根据 `serverUrl` 通过 [APISIX](../../infrastructure/apisix.md) 访问 Blog 的 HTTP API、媒体和 SSE。
 
 ```mermaid
 flowchart LR
     User[桌面浏览器用户] --> Frontend[SCYG Blog 前端]
     Host[静态托管] -->|HTML、JS、CSS、静态资源| Frontend
     Host -->|/config.json| Frontend
-    Frontend -->|HTTP API| Backend[SCYG Blog 后端]
+    Frontend -->|HTTP / SSE| Gateway[APISIX]
+    Gateway -->|HTTP / SSE| Backend[SCYG Blog 后端]
 ```
 
 前端负责：
@@ -130,7 +131,7 @@ AI 经 `ApiServices.ai` 进入共享请求边界，SSE 使用 fetch/ReadableStre
 
 ## 安全边界
 
-- 共享请求边界按明确认证域读取 Bearer，页面和 Store 不拼接认证头；SSE 仅允许配置的 Blog 来源，不将凭证放 Cookie 或 URL。
+- 共享请求边界按明确认证域读取 Bearer，页面和 Store 不拼接认证头；SSE 仅允许配置的 `serverUrl` 来源，不将凭证放 Cookie 或 URL。
 - 文章、分类和图片写入通过共享 mutation guard 在调用适配器前判定已认证状态；后端鉴权仍是最终边界。
 - Markdown HTML 通过私有 DOMPurify 实例、标签与属性白名单及 URL 规则清理；页面不得另建宽松策略。
 - 外部 API 数据在请求适配层校验，页面不得把未解析的 `unknown` 当作领域对象。

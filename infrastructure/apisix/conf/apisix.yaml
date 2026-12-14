@@ -1,0 +1,45 @@
+upstreams:
+  - id: blog
+    type: roundrobin
+    scheme: http
+    retries: 0
+    nodes:
+      "${{BLOG_UPSTREAM}}": 1
+    timeout:
+      connect: 3
+      send: 30
+      read: 60
+
+services:
+  - id: blog-http
+    upstream_id: blog
+    plugins:
+      request-id:
+        header_name: X-Request-ID
+        algorithm: uuid
+        include_in_response: true
+      proxy-rewrite:
+        headers:
+          # APISIX 在代理时用连接地址生成 X-Real-IP 和 X-Forwarded-For。
+          remove: [X-Forwarded-For, X-Real-IP]
+
+routes:
+  - id: blog-sse
+    uri: /api/v1/runs/:runId/events
+    methods: [GET]
+    priority: 100
+    service_id: blog-http
+    timeout:
+      connect: 3
+      send: 30
+      read: 180
+    plugins:
+      proxy-buffering:
+        disable_proxy_buffering: true
+  - id: blog-api
+    uri: /api/v1/*
+    service_id: blog-http
+  - id: blog-media
+    uri: /media/*
+    service_id: blog-http
+#END
