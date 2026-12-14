@@ -52,6 +52,8 @@ async def open_vector_store(
     )
     async_engine = create_async_engine(
         url.set(drivername="postgresql+asyncpg"),
+        # 仅为本池会话保活。避免索引和检索的闲置连接失效后拖慢逆序关闭。
+        connect_args={"server_settings": {"tcp_keepalives_idle": "60"}},
         pool_size=2,
         max_overflow=0,
         pool_timeout=10,

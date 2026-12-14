@@ -50,6 +50,7 @@ INTERACTION_ID = InteractionId("int_t12script0")
 type Scalar = (
     str
     | int
+    | datetime
     | RunRecord
     | CommandRecord
     | InteractionRecord

@@ -14,7 +14,8 @@ export const router = createRouter({
 })
 
 /** 每次成功导航后以路由元数据同步唯一文档标题。 */
-router.afterEach((to) => {
+router.afterEach((to, _from, failure) => {
+  if (failure) return
   const title = typeof to.meta["title"] === "string" ? to.meta["title"] : "SCYG Blog"
   document.title = `${title} · SCYG Blog`
 })

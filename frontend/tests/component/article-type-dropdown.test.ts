@@ -18,13 +18,27 @@ const mountDropdown = (articleTypeId = 0, articleTypes: readonly AuthorArticleTy
 
 /** 聚焦并打开下拉框，等待虚拟活动项更新完成。 */
 const openDropdown = async (wrapper: VueWrapper): Promise<void> => {
-  const combobox = wrapper.get("[role='combobox']")
+  const combobox = wrapper.get<HTMLElement>("[role='combobox']")
   combobox.element.focus()
   await combobox.trigger("click")
   await flushPromises()
 }
 
 describe("ArticleTypeDropdown", () => {
+  it("列表刷新后关闭旧菜单，不能用原来的键盘索引选中其他分类", async () => {
+    const wrapper = mountDropdown(1)
+    try {
+      await openDropdown(wrapper)
+      await wrapper.setProps({ articleTypes: ARTICLE_TYPES.slice(1) })
+      await flushPromises()
+      const trigger = wrapper.get("[role='combobox']")
+      expect(trigger.attributes("aria-expanded")).toBe("false")
+      await trigger.trigger("keydown", { key: "Enter" })
+      expect(wrapper.emitted("update:articleTypeId")).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+    }
+  })
   it("pins create first and keeps every option outside the Tab order", async () => {
     // Given: 两个版本化分类。
     const wrapper = mountDropdown()
@@ -81,7 +95,7 @@ describe("ArticleTypeDropdown", () => {
   it("keeps trigger focus while virtual navigation updates active descendant", async () => {
     // Given: 焦点位于未选择分类的组合框。
     const wrapper = mountDropdown()
-    const combobox = wrapper.get("[role='combobox']")
+    const combobox = wrapper.get<HTMLElement>("[role='combobox']")
     combobox.element.focus()
 
     // When: 用户展开并下移到首个真实分类。
@@ -108,7 +122,7 @@ describe("ArticleTypeDropdown", () => {
   it("supports Home End Space and practical typeahead with virtual focus", async () => {
     // Given: 当前受控选择为前端，真实焦点位于组合框。
     const wrapper = mountDropdown(1)
-    const combobox = wrapper.get("[role='combobox']")
+    const combobox = wrapper.get<HTMLElement>("[role='combobox']")
     combobox.element.focus()
     await combobox.trigger("keydown", { key: " " })
     await flushPromises()
@@ -138,7 +152,7 @@ describe("ArticleTypeDropdown", () => {
 
     // When: 用户按 Tab 并让浏览器把焦点移动到首个删除按钮。
     await combobox.trigger("keydown", { key: "Tab" })
-    const deleteButton = wrapper.get("button[aria-label='删除分类“前端”']")
+    const deleteButton = wrapper.get<HTMLButtonElement>("button[aria-label='删除分类“前端”']")
     deleteButton.element.focus()
     await flushPromises()
 

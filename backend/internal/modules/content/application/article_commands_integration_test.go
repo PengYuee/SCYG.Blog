@@ -11,7 +11,7 @@ import (
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/taxonomy"
 )
 
-func responseWorkflow(t *testing.T, fixture applicationFixture) (*application.ArticleResponses, *article.Service) {
+func commandWorkflow(t *testing.T, fixture applicationFixture) (*application.ArticleCommands, *article.Service) {
 	t.Helper()
 	articles, err := article.New(fixture.db.GORM(), article.Dependencies{Authorizer: applicationAllowAll{}, Clock: fixture.clock})
 	if err != nil {
@@ -21,16 +21,16 @@ func responseWorkflow(t *testing.T, fixture applicationFixture) (*application.Ar
 	if err != nil {
 		t.Fatal(err)
 	}
-	workflow, err := application.NewArticleResponses(fixture.db.GORM(), articles, categories, fixture.workflow)
+	workflow, err := application.NewArticleCommands(fixture.db.GORM(), articles, categories, fixture.workflow)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return workflow, articles
 }
 
-func TestArticleResponsesPostgresPreservesWriteVersionAndCategory(t *testing.T) {
+func TestArticleCommandsPostgresPreservesWriteVersionAndCategory(t *testing.T) {
 	fixture := newApplicationFixture(t)
-	workflow, _ := responseWorkflow(t, fixture)
+	workflow, _ := commandWorkflow(t, fixture)
 	ctx := context.Background()
 	if err := fixture.db.GORM().Exec(`UPDATE article_types SET image = '/category.png' WHERE id = ?`, fixture.typeID).Error; err != nil {
 		t.Fatal(err)
@@ -55,11 +55,11 @@ func TestArticleResponsesPostgresPreservesWriteVersionAndCategory(t *testing.T) 
 	assertResult(archived, err, 4, "archived")
 }
 
-func TestArticleResponsesPostgresRollsBackWritesWithoutLiveCategory(t *testing.T) {
+func TestArticleCommandsPostgresRollsBackWritesWithoutLiveCategory(t *testing.T) {
 	for _, operation := range []string{"create", "patch", "publish", "archive"} {
 		t.Run(operation, func(t *testing.T) {
 			fixture := newApplicationFixture(t)
-			workflow, articles := responseWorkflow(t, fixture)
+			workflow, articles := commandWorkflow(t, fixture)
 			ctx := context.Background()
 			before, err := fixture.workflow.Create(ctx, article.Create{ArticleTypeID: fixture.typeID, Title: "Before", Slug: "before", Digest: "digest", Content: "body", TagIDs: []int64{fixture.tagID}, Status: article.ArticleCreationStatusDraft})
 			if err != nil {

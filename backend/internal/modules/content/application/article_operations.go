@@ -90,13 +90,13 @@ func (workflow *ArticleOperations) Patch(ctx context.Context, key string, input 
 // Publish arbitrates before validating the lifecycle request.
 func (workflow *ArticleOperations) Publish(ctx context.Context, key string, input article.Publish) (article.Result, error) {
 	return workflow.execute(ctx, key, func(tx *gorm.DB) (article.Result, error) {
-		return workflow.dependencies.ArticleImages.PublishInTx(ctx, tx, input)
+		return workflow.dependencies.Articles.PublishInTx(ctx, tx, input)
 	})
 }
 
 // Archive arbitrates before validating the lifecycle request.
 func (workflow *ArticleOperations) Archive(ctx context.Context, key string, input article.Archive) (article.Result, error) {
 	return workflow.execute(ctx, key, func(tx *gorm.DB) (article.Result, error) {
-		return workflow.dependencies.ArticleImages.ArchiveInTx(ctx, tx, input)
+		return workflow.dependencies.Articles.ArchiveInTx(ctx, tx, input)
 	})
 }

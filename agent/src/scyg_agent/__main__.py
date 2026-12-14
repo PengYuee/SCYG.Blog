@@ -126,6 +126,7 @@ def _run_setup(
     """执行 setup 并隐藏凭据,同时保留安全的阶段诊断."""
     try:
         admin_password = password_reader("PostgreSQL administrator password: ")
+        configure_event_loop_policy()
         setup_runner(settings, admin_password, setup_admin_url)
     except LocalSetupStageError as error:
         print(f"SCYG Agent 数据库初始化失败: {error}", file=sys.stderr)

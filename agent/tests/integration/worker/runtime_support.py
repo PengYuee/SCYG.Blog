@@ -8,7 +8,6 @@ import anyio
 from scyg_agent.adapters.database.run_request_source import PostgreSQLRunInputSource
 from scyg_agent.agents.contracts import AgentFailure, Capability, ChatResponse, FailureKind
 from scyg_agent.agents.runner import AgentFailed, AgentRunOutcome, AgentSucceeded
-from scyg_agent.domain.ports.command_store import CommandSubmission
 from scyg_agent.domain.runs import ExecutionOwnerId, Run, RunId
 from scyg_agent.domain.runs.input import RunInput
 from scyg_agent.domain.runs.repository import RunLease
@@ -74,12 +73,3 @@ class BarrierAgentRunner:
                 AgentFailure(kind=FailureKind.VALIDATION, message="Invalid search input"),
             )
         return AgentSucceeded(Capability.CHAT, ChatResponse(response="Persisted worker result"))
-
-    async def resume(
-        self,
-        run: Run,
-        command: CommandSubmission,
-        lease: RunLease,
-    ) -> AgentRunOutcome:
-        assert command.run_id == run.id
-        return await self.execute(run, lease)

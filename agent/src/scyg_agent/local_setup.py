@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, override
 from urllib.parse import unquote, urlsplit, urlunsplit
 
@@ -17,6 +16,7 @@ from pydantic import SecretStr
 
 from scyg_agent.adapters.langgraph.checkpointer import CheckpointStore
 from scyg_agent.adapters.langgraph.values import CheckpointerConfig
+from scyg_agent.migration_assets import migration_config
 
 if TYPE_CHECKING:
     from scyg_agent.config import ApplicationSettings
@@ -185,7 +185,7 @@ def _run_migrations(settings: ApplicationSettings) -> None:
     previous_url = os.environ.get("SCYG_AGENT_DATABASE_URL")
     os.environ["SCYG_AGENT_DATABASE_URL"] = settings.database_url.get_secret_value()
     try:
-        command.upgrade(Config(Path(__file__).with_name("alembic.ini")), "head")
+        command.upgrade(Config(migration_config(__file__)), "head")
     finally:
         if previous_url is None:
             del os.environ["SCYG_AGENT_DATABASE_URL"]

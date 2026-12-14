@@ -36,7 +36,7 @@ export class SseParser {
     else if (field === "id" && !value.includes("\0")) this.cursor = value
   }
 }
-export async function streamSse(serverUrl: string, path: string, auth: RequestAuth, signal: AbortSignal, cursor: string | undefined, emit: (frame: SseFrame) => void, fetcher: typeof fetch = fetch): Promise<void> {
+export async function streamSse(serverUrl: string, path: string, auth: RequestAuth, signal: AbortSignal, cursor: string | undefined, emit: (frame: SseFrame) => void, fetcher: typeof fetch = fetch, onReady?: () => void): Promise<void> {
   const base = new URL(serverUrl)
   const url = new URL(path.startsWith("/") ? path.slice(1) : path, `${serverUrl.replace(/\/$/, "")}/`)
   if (url.origin !== base.origin || !/^\/api\/v1\/runs\/[A-Za-z0-9._~-]{1,128}\/events$/.test(path) || url.search || url.hash) throw new HttpRequestError("事件订阅地址无效", undefined, "INVALID_STREAM_URL", undefined)
@@ -50,11 +50,12 @@ export async function streamSse(serverUrl: string, path: string, auth: RequestAu
     const body: unknown = await response.json().catch(() => undefined)
     throw responseHttpError(response.status, body, response.headers.get("Retry-After"))
   }
-  if (!response.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase().includes("text/event-stream") || response.body === null) throw new HttpRequestError("事件流响应格式无效", response.status, "INVALID_STREAM", undefined)
+  if (response.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "text/event-stream" || response.body === null) throw new HttpRequestError("事件流响应格式无效", response.status, "INVALID_STREAM", undefined)
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   const parser = new SseParser(emit)
   try {
+    if (!signal.aborted) onReady?.()
     while (true) {
       const chunk = await reader.read()
       if (chunk.done) break

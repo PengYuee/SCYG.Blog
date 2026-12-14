@@ -14,6 +14,50 @@ const session = { accessToken: "author-token", tokenType: "Bearer" as const, exp
 const auth: AuthSessionController = { restore: () => ({ kind: "authenticated", session }), login: async () => session, logout: () => ({ kind: "anonymous" }), currentState: () => ({ kind: "authenticated", session }), accessToken: () => session.accessToken, handleUnauthorized: () => undefined }
 afterEach(() => { clearAuthorAiState(); sessionStorage.clear(); vi.restoreAllMocks(); vi.useRealTimers() })
 describe("AI workspace operation recovery", () => {
+  it.each(["write", "polish"])("恢复旧草稿后 %s 只提交自己的要求", async (capability) => {
+    const key = `scyg.ai.author.${authorTabSubject(session.accessToken)}.workspace`
+    saveTabState(key, { form: {
+      capability: "search", topic: "夜航", query: "", maxResults: 5, content: "原文", message: "",
+      requirements: "保留数字", requestRequirements: true, referenceMode: "manual", referenceQuery: "", referenceIds: [],
+    } })
+    const client: HttpTransport = { get: vi.fn(), post: vi.fn(async () => { throw new HttpRequestError("网络中断", undefined, "NETWORK", undefined) }), patch: vi.fn(), delete: vi.fn() }
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/author/ai", component: { template: "<div />" } }] })
+    await router.push("/author/ai")
+    const wrapper = mount(AiWorkspace, { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: createApiServices(client, "https://blog.test"), [authSessionKey]: auth } } })
+    await wrapper.get('input[value="write"]').setValue(true)
+    expect(wrapper.get("textarea").element.value).toBe("")
+    await wrapper.get('input[type="checkbox"]').setValue(false)
+    await wrapper.get("textarea").setValue("纪实风格")
+    if (capability === "polish") await wrapper.get('input[value="polish"]').setValue(true)
+    await wrapper.get("form").trigger("submit")
+    await flushPromises()
+    expect(vi.mocked(client.post).mock.calls[0]?.[1]).toMatchObject({ requirements: capability === "write" ? "纪实风格" : "保留数字" })
+    wrapper.unmount()
+  })
+
+  it("切换到润色并刷新后，写作的稍后补充选项仍可取消，两份要求独立保存", async () => {
+    const client: HttpTransport = { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/author/ai", component: { template: "<div />" } }] })
+    await router.push("/author/ai")
+    const options = { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: createApiServices(client, "https://blog.test"), [authSessionKey]: auth } } }
+    let wrapper = mount(AiWorkspace, options)
+    await wrapper.get('input[value="write"]').setValue(true)
+    await wrapper.get('input[type="checkbox"]').setValue(true)
+    await wrapper.get('input[value="polish"]').setValue(true)
+    await wrapper.get('textarea[rows="4"]').setValue("保留原文数字")
+    wrapper.unmount()
+    wrapper = mount(AiWorkspace, options)
+    await wrapper.get('input[value="write"]').setValue(true)
+    const later = wrapper.get('input[type="checkbox"]')
+    expect(later.attributes("disabled")).toBeUndefined()
+    await later.setValue(false)
+    expect(wrapper.get("textarea").element.value).toBe("")
+    await wrapper.get("textarea").setValue("纪实风格")
+    await wrapper.get('input[value="polish"]').setValue(true)
+    expect(wrapper.get('textarea[rows="4"]').element).toHaveProperty("value", "保留原文数字")
+    wrapper.unmount()
+  })
+
   it("unknown create keeps original body and key across refresh instead of duplicating logical work", async () => {
     const client: HttpTransport = { get: vi.fn(), post: vi.fn(async () => { throw new HttpRequestError("请求结果不明", undefined, "NETWORK", undefined) }), patch: vi.fn(), delete: vi.fn() }
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/author/ai", component: { template: "<div />" } }] })

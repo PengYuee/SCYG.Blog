@@ -1,5 +1,4 @@
-import createDOMPurify from "dompurify"
-import type { Config, DOMPurify } from "dompurify"
+import createDOMPurify, { type Config, type DOMPurify } from "dompurify"
 
 /** Markdown 渲染所需的最小 HTML 标签白名单。 */
 const MARKDOWN_TAGS = [
@@ -35,7 +34,7 @@ class MarkdownSanitizerUnavailableError extends Error {
  */
 const isSafeLink = (value: string): boolean => {
   const location = value.trim()
-  if (location.length === 0 || /[\\\u0000-\u0020\u007f]/u.test(location) || location.startsWith("//")) return false
+  if (location.length === 0 || unsafeUrl(location) || location.includes(" ") || location.startsWith("//")) return false
   if (/^(?:https?:\/\/|mailto:|#|\?|\/(?!\/)|\.\.?\/)/iu.test(location)) return true
   return !/^[a-z][a-z\d+.-]*:/iu.test(location) && /^[\p{L}\p{N}_~%-][^\\\s:]*$/u.test(location)
 }
@@ -45,7 +44,14 @@ const isSafeLink = (value: string): boolean => {
  * @param value 未受信任的 src 属性值。
  * @returns HTTP(S) 或明确的站内相对图片地址是否安全。
  */
-const isSafeImage = (value: string): boolean => !/[\\\u0000-\u001f\u007f]/u.test(value) && /^(?:https?:\/\/|\/(?!\/)|\.\.?\/)/iu.test(value.trim())
+const isSafeImage = (value: string): boolean => !unsafeUrl(value) && /^(?:https?:\/\/|\/(?!\/)|\.\.?\/)/iu.test(value.trim())
+
+function unsafeUrl(value: string): boolean {
+  for (const char of value) {
+    if (char === "\\" || char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) return true
+  }
+  return false
+}
 
 /**
  * 约束 DOMPurify 保留下来的 URL、外链隔离属性和标题锚点。

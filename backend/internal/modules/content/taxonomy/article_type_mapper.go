@@ -34,18 +34,23 @@ func entityFromArticleType(row articleTypeModel) (articleTypeEntity, error) {
 	return articleTypeEntity{ID: row.ID, Name: name, Image: copyImage(row.Image), Meun: int32(row.Meun), Version: uint64(row.Version), CreatedAt: row.CreatedAt.UTC(), Modified: row.EffectiveUpdatedAt(), DeletedAt: nullableTimeValue(row.DeletedAt)}, nil
 }
 
-func entityFromArticleTypeProjection(row articleTypeProjectionRow) (articleTypeEntity, error) {
+func articleTypeResultFromProjection(row articleTypeProjectionRow) (ArticleTypeResult, error) {
 	if err := parseID(row.ID, "article_type_id"); err != nil || row.Version <= 0 || row.CreatedAt.IsZero() {
-		return articleTypeEntity{}, ErrInvalidData
+		return ArticleTypeResult{}, ErrInvalidData
 	}
 	name, err := parseName(row.Name)
 	if err != nil {
-		return articleTypeEntity{}, ErrInvalidData
+		return ArticleTypeResult{}, ErrInvalidData
 	}
-	if _, err := parseImage(row.Image); err != nil || row.Meun < 0 {
-		return articleTypeEntity{}, ErrInvalidData
+	image, err := parseImage(row.Image)
+	if err != nil || row.Meun < 0 {
+		return ArticleTypeResult{}, ErrInvalidData
 	}
-	return articleTypeEntity{ID: row.ID, Name: name, Image: copyImage(row.Image), Meun: row.Meun, Version: uint64(row.Version), CreatedAt: row.CreatedAt.UTC(), Modified: persistence.EffectiveUpdatedAt(row.CreatedAt, row.UpdatedAt)}, nil
+	return ArticleTypeResult{
+		ID: row.ID, Name: name, Image: image, Meun: row.Meun, Version: uint64(row.Version),
+		CreatedAt:  row.CreatedAt.UTC(),
+		ModifiedAt: persistence.EffectiveUpdatedAt(row.CreatedAt, row.UpdatedAt),
+	}, nil
 }
 
 func articleTypeResult(entity articleTypeEntity) ArticleTypeResult {

@@ -12,10 +12,11 @@ type Props = {
   /** 作者可管理的版本化分类。 */ readonly articleTypes: readonly AuthorArticleType[]
   /** 作者可选择和删除的版本化标签。 */ readonly tags: readonly AuthorTag[]
   /** 父级控制的分类与标签变更锁。 */ readonly disabled?: boolean
+  readonly writesDisabled?: boolean
 }
 
 /** 文章设置受控属性与分类、标签变更锁默认值。 */
-const props = withDefaults(defineProps<Props>(), { disabled: false })
+const props = withDefaults(defineProps<Props>(), { disabled: false, writesDisabled: false })
 /** 文章设置更新与分类、标签管理请求事件。 */
 const emit = defineEmits<{
   "update:title": [value: string]
@@ -32,13 +33,13 @@ const emit = defineEmits<{
 
 /** 发出新增标签请求，变更锁启用时保持静默。 */
 const requestCreateTag = (): void => {
-  if (props.disabled) return
+  if (props.disabled || props.writesDisabled) return
   emit("request-create-tag")
 }
 
 /** 发出完整版本化标签删除请求，不改变受控选择。 */
 const requestDeleteTag = (tag: AuthorTag): void => {
-  if (props.disabled) return
+  if (props.disabled || props.writesDisabled) return
   emit("request-delete-tag", tag)
 }
 
@@ -57,6 +58,7 @@ const updateTagSelection = (tagId: number, event: Event): void => {
       :article-type-id="articleTypeId"
       :article-types="articleTypes"
       :disabled="props.disabled"
+      :writes-disabled="props.writesDisabled"
       @update:article-type-id="$emit('update:articleTypeId', $event)"
       @request-create-article-type="$emit('request-create-article-type')"
       @request-update-article-type="$emit('request-update-article-type', $event)"
@@ -69,7 +71,7 @@ const updateTagSelection = (tagId: number, event: Event): void => {
         <button
           type="button"
           class="flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] border border-border bg-surface px-3 text-accent transition-colors duration-[var(--duration-fast)] hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-60"
-          :disabled="disabled"
+          :disabled="disabled || writesDisabled"
           aria-label="新增标签"
           @click="requestCreateTag"
         >
@@ -88,10 +90,10 @@ const updateTagSelection = (tagId: number, event: Event): void => {
             />
             <span>{{ tag.name }}</span>
           </label>
-          <button type="button" class="flex min-h-11 min-w-11 items-center justify-center border-l border-border text-text-secondary transition-colors duration-[var(--duration-fast)] hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-60" :disabled="disabled" :aria-label="`修改标签“${tag.name}”`" @click="emit('request-update-tag', tag)">
+          <button type="button" class="flex min-h-11 min-w-11 items-center justify-center border-l border-border text-text-secondary transition-colors duration-[var(--duration-fast)] hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-60" :disabled="disabled || writesDisabled" :aria-label="`修改标签“${tag.name}”`" @click="emit('request-update-tag', tag)">
             <PencilSquareIcon class="size-5" aria-hidden="true" />
           </button>
-          <button type="button" class="flex min-h-11 min-w-11 items-center justify-center border-l border-border text-text-secondary transition-colors duration-[var(--duration-fast)] hover:bg-error-soft hover:text-error disabled:cursor-not-allowed disabled:opacity-60" :disabled="disabled" :aria-label="`删除标签“${tag.name}”`" @click="requestDeleteTag(tag)">
+          <button type="button" class="flex min-h-11 min-w-11 items-center justify-center border-l border-border text-text-secondary transition-colors duration-[var(--duration-fast)] hover:bg-error-soft hover:text-error disabled:cursor-not-allowed disabled:opacity-60" :disabled="disabled || writesDisabled" :aria-label="`删除标签“${tag.name}”`" @click="requestDeleteTag(tag)">
             <XCircleIcon class="size-5" aria-hidden="true" />
           </button>
         </div>

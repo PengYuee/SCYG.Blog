@@ -9,14 +9,16 @@
     "generate:api": "openapi-ts",
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "vue-tsc -b --pretty false",
+    "typecheck": "vue-tsc -b --pretty false && vue-tsc -p tsconfig.tests.json --pretty false",
+    "lint": "oxlint --deny-warnings src tests scripts",
+    "format": "oxfmt --write",
     "test:unit": "vitest run --project unit",
     "test:component": "vitest run --project component",
     "test:e2e": "playwright test",
     "test:e2e:production": "pnpm build && playwright test --config playwright.t13.config.ts",
     "test:coverage": "vitest run --coverage",
     "check:api": "node scripts/check-api.mjs",
-    "check": "pnpm check:api && pnpm typecheck && pnpm test:unit && pnpm test:component && pnpm build"
+    "check": "pnpm check:api && pnpm lint && pnpm typecheck && pnpm test:unit && pnpm test:component && pnpm build"
   },
   "dependencies": {
     "@headlessui/vue": "^1.7.22",
@@ -34,11 +36,14 @@
   "devDependencies": {
     "@hey-api/openapi-ts": "0.99.0",
     "@playwright/test": "^1.61.1",
+    "@types/node": "^22.20.8",
     "@vitejs/plugin-vue": "^5.2.3",
     "@vitest/coverage-v8": "^4.1.10",
     "@vue/test-utils": "^2.4.11",
     "autoprefixer": "^10.4.20",
     "jsdom": "^29.1.1",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
     "postcss": "^8.5.0",
     "tailwindcss": "^3.4.17",
     "typescript": "~5.7.0",

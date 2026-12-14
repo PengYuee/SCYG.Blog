@@ -410,8 +410,9 @@ Later implementation records decision details without reopening this architectur
 | ADR-008 | ACL boundaries, consistency, and Outbox activation criteria |
 | ADR-009 | Authorizer extension point with production deny-all writes |
 | ADR-010 | Versioned self-hosted Scalar browser asset |
+| [ADR-011](adr-011-go-security-update.md) | Go 1.26 security update |
 
-Toolchain/dependency baselines are Go 1.26.8, Gin 1.11.0, GORM 1.31.1, Viper 1.20.1, and oapi-codegen 2.7.2. A pin may change only when its exact version cannot resolve, with official release evidence and an ADR recorded before code uses the replacement.
+Toolchain/dependency baselines are Go 1.26.12, Gin 1.11.0, GORM 1.31.1, Viper 1.20.1, and oapi-codegen 2.7.2. Except for the security update in ADR-011, a pin may change only when its exact version cannot resolve, with official release evidence and an ADR recorded before code uses the replacement.
 
 ## References and Provenance
 

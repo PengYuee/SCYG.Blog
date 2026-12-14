@@ -24,7 +24,7 @@ func (notify applicationIndexNotifier) ArticleCommitted(ctx context.Context, id 
 }
 
 func TestArticleIndexPostgresOuterCommitOwnersAndIdempotentReplay(t *testing.T) {
-	for _, owner := range []string{"images", "responses", "operations"} {
+	for _, owner := range []string{"images", "commands", "operations"} {
 		t.Run(owner, func(t *testing.T) {
 			fixture := newApplicationFixture(t)
 			ctx := context.Background()
@@ -52,7 +52,7 @@ func TestArticleIndexPostgresOuterCommitOwnersAndIdempotentReplay(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			responses, err := application.NewArticleResponses(fixture.db.GORM(), articles, categories, images)
+			commands, err := application.NewArticleCommands(fixture.db.GORM(), articles, categories, images)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -64,9 +64,9 @@ func TestArticleIndexPostgresOuterCommitOwnersAndIdempotentReplay(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			create, patch, publish, archive := images.Create, images.Patch, images.Publish, images.Archive
-			if owner == "responses" {
-				create, patch, publish, archive = responses.Create, responses.Patch, responses.Publish, responses.Archive
+			create, patch, publish, archive := images.Create, images.Patch, articles.Publish, articles.Archive
+			if owner == "commands" {
+				create, patch, publish, archive = commands.Create, commands.Patch, commands.Publish, commands.Archive
 			}
 			if owner == "operations" {
 				create = func(ctx context.Context, in article.Create) (article.Result, error) {

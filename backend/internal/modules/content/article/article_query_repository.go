@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+
+	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/internal/articlevisibility"
 )
 
 // Query reads article projections without exposing persistence records.
@@ -39,9 +41,11 @@ func (query *Query) get(ctx context.Context, input Get, publishedOnly bool) (Res
 	var row projectionRow
 	// The correlated aggregate shares the article statement's MVCC snapshot and
 	// returns the content only once, regardless of how many tags are attached.
-	statement := query.db.WithContext(ctx).Table("articles AS a").Select("a.*, COALESCE((SELECT json_agg(at.tag_id ORDER BY at.tag_id) FROM article_tags AS at WHERE at.article_id = a.id), '[]'::json)::text AS tag_ids_json").Where("a.id = ? AND a.is_deleted = false", id.Int64())
+	statement := query.db.WithContext(ctx).Table("articles AS a").Select("a.*, COALESCE((SELECT json_agg(at.tag_id ORDER BY at.tag_id) FROM article_tags AS at WHERE at.article_id = a.id), '[]'::json)::text AS tag_ids_json").Where("a.id = ?", id.Int64())
 	if publishedOnly {
-		statement = statement.Where("a.status = 2")
+		statement = statement.Where(articlevisibility.PublicPredicate, articlevisibility.PublishedStatus)
+	} else {
+		statement = statement.Where("a.is_deleted = false")
 	}
 	r := statement.Take(&row)
 	if errors.Is(r.Error, gorm.ErrRecordNotFound) {
@@ -141,7 +145,7 @@ func (query *Query) List(ctx context.Context, input List) (Page, error) {
 	if size > 100 {
 		size = 100
 	}
-	q := query.db.WithContext(ctx).Table("articles AS a").Where("a.is_deleted = false AND a.status = 2")
+	q := query.db.WithContext(ctx).Table("articles AS a").Where(articlevisibility.PublicPredicate, articlevisibility.PublishedStatus)
 	if input.ArticleTypeID > 0 {
 		q = q.Where("a.article_type_id = ?", input.ArticleTypeID)
 	}

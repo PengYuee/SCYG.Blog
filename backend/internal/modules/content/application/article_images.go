@@ -202,26 +202,6 @@ func (workflow *ArticleImages) PatchInTx(ctx context.Context, tx *gorm.DB, prepa
 	return out, stable(err)
 }
 
-// Publish delegates the article lifecycle transition.
-func (workflow *ArticleImages) Publish(ctx context.Context, input article.Publish) (article.Result, error) {
-	return workflow.articles.Publish(ctx, input)
-}
-
-// Archive delegates the article lifecycle transition.
-func (workflow *ArticleImages) Archive(ctx context.Context, input article.Archive) (article.Result, error) {
-	return workflow.articles.Archive(ctx, input)
-}
-
-// PublishInTx publishes using the caller-owned transaction.
-func (workflow *ArticleImages) PublishInTx(ctx context.Context, tx *gorm.DB, input article.Publish) (article.Result, error) {
-	return workflow.articles.PublishInTx(ctx, tx, input)
-}
-
-// ArchiveInTx archives using the caller-owned transaction.
-func (workflow *ArticleImages) ArchiveInTx(ctx context.Context, tx *gorm.DB, input article.Archive) (article.Result, error) {
-	return workflow.articles.ArchiveInTx(ctx, tx, input)
-}
-
 func (workflow *ArticleImages) prepare(ctx context.Context, articleID int64, keys image.ReferenceKeys) (image.PreparedReferences, error) {
 	if keys.Empty() {
 		return image.PreparedReferences{}, nil
@@ -234,11 +214,6 @@ func (workflow *ArticleImages) prepare(ctx context.Context, articleID int64, key
 		return image.PreparedReferences{}, permission()
 	}
 	return workflow.images.PrepareReferences(ctx, author, keys)
-}
-
-// CreateContext preserves the context-aware article creation entry point.
-func (workflow *ArticleImages) CreateContext(ctx context.Context, input article.Create) (article.Result, error) {
-	return workflow.Create(ctx, input)
 }
 
 // Error is the stable application-layer error envelope.

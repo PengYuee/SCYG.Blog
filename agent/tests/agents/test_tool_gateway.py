@@ -1,6 +1,7 @@
 """Real ToolNode authorization, management reads and restored-call fencing."""
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import cast
 
 import pytest
@@ -200,6 +201,7 @@ async def test_all_management_reads_use_owner_numeric_ids_and_fence() -> None:
         ("archive_article", {}),
         ("unknown", {}),
         ("get_article", {"article_id": "1"}),
+        ("get_article", {"article_id": 1, "runtime": {}}),
         ("search_articles", {"page_token": "old"}),
         ("search_articles", {"page": 0}),
         ("list_tags", {}),
@@ -218,6 +220,21 @@ async def test_unapproved_or_invalid_restored_calls_never_reach_blog(
             CONFIG,
             context=context(Guard()),
         )
+    assert blog.calls == []
+
+
+@pytest.mark.anyio
+async def test_registered_tool_still_requires_current_recipe_permission() -> None:
+    blog, guard = SeededBlog(), Guard()
+    graph, _ = graph_for(blog)
+    writing = replace(context(guard), recipe_id=RecipeId.WRITING_V1, capability=Capability.WRITE)
+    with pytest.raises(ToolAccessDeniedError):
+        _ = await graph.ainvoke(
+            {"messages": [message("rag_search_articles", {"query": "draft"})]},
+            CONFIG,
+            context=writing,
+        )
+    assert guard.calls == 0
     assert blog.calls == []
 
 

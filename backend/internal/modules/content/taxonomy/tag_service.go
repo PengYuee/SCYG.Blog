@@ -20,7 +20,7 @@ func (service *Service) CreateTag(ctx context.Context, command CreateTag) (TagRe
 	}
 	var result TagResult
 	err = service.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		repo := newRepository(tx)
+		repo := &Repository{db: tx}
 		id, nextErr := repo.nextTagID(ctx)
 		if nextErr != nil {
 			return nextErr
@@ -56,7 +56,7 @@ func (service *Service) RenameTag(ctx context.Context, command RenameTag) (TagRe
 	}
 	var result TagResult
 	err = service.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		repo := newRepository(tx)
+		repo := &Repository{db: tx}
 		entity, findErr := repo.findTag(ctx, command.ID, true)
 		if findErr != nil {
 			return findErr
@@ -93,7 +93,7 @@ func (service *Service) DeleteTag(ctx context.Context, command DeleteTag) error 
 		return permission()
 	}
 	err := service.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		repo := newRepository(tx)
+		repo := &Repository{db: tx}
 		entity, findErr := repo.findTag(ctx, command.ID, true)
 		if findErr != nil {
 			return findErr

@@ -88,6 +88,9 @@ class CheckpointStore:
             name="scyg-langgraph-checkpoints",
             kwargs={
                 "autocommit": True,
+                # 任务间隔可能长于网络空闲期限。保活可避免下次读写复用失效连接。
+                "keepalives_idle": 60,
+                "keepalives_interval": 10,
                 "prepare_threshold": 0,
                 "row_factory": dict_row,
                 "options": (

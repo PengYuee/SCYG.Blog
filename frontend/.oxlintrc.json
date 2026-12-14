@@ -1,0 +1,11 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "vue"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "no-debugger": "error",
+    "no-duplicate-imports": "error",
+    "typescript/no-explicit-any": "error"
+  },
+  "ignorePatterns": ["src/request/generated/**"]
+}

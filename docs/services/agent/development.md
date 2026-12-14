@@ -1,5 +1,7 @@
 # Agent 服务开发
 
+**目录**：[当前运行路径](#当前运行路径) · [静态检查](#静态检查入口) · [本地拓扑](#本地拓扑) · [配置和脱敏](#配置和脱敏) · [数据库与迁移](#数据库迁移和-checkpoint) · [交付边界](#交付边界)
+
 ## 当前运行路径
 
 Recipe AgentRunner 是唯一生产路径；Blog 是浏览器作者/匿名认证与 HTTP/SSE 入口，经内部 AgentControl 控制任务。BlogContent 按冻结 author/public 范围读取，生产 Tool 仍只开放读取。源码职责见 [架构](architecture.md)，流式合同见 [streaming](streaming.md)，公共额度与预算见 [公共搜索控制](public-search.md)。
@@ -22,7 +24,21 @@ task agent:install
 
 该任务先用独立于项目安装的 `uv run --no-project --python 3.12.13` 生成 Python 绑定，再执行 `uv sync --locked --project agent --no-editable --reinstall-package scyg-agent`。首次不能先同步非 editable 项目，因为 wheel 构建需要生成树；后续修改源码、绑定或迁移，也需重跑该任务才能更新已安装包。包内迁移资产要求非 editable 安装，以下命令统一用 `--no-sync`，避免 `uv run` 默认重新安装 editable 包。首次启动完整步骤见[服务入口](README.md#首次本机启动)。
 
-安装完成后，从 `agent/` 目录运行：
+已安装依赖并生成绑定后，日常修改 Python 源码可以直接测试工作区，不用重装包。在仓库根运行：
+
+```powershell
+task agent:test:source -- tests/agents tests/worker tests/test_agent_runner_boundary.py tests/application/test_control_transitions.py
+```
+
+省略 `--` 和后面的路径会运行全部测试。只检查生产装配和任务控制时，可从 `agent/` 目录直接运行：
+
+```powershell
+uv run --locked --no-sync python -m pytest -q -o pythonpath=src tests/agents/test_factory.py tests/application/test_control_transitions.py
+```
+
+这两组测试使用模拟模型响应和数据库会话，无需外部服务。按改动选择其他用例，见[修改与验证入口](architecture.md#修改与验证入口)。源码模式读取仓库中的 `agent/alembic.ini` 和 `agent/migrations/`，不能验证安装包中的资源是否齐全。旧配置里的 `stream_flush_chars` 和 `stream_flush_interval_ms` 仍可读取，Worker 不再使用这两项。
+
+验证安装包时，先按上面的步骤刷新包，再从 `agent/` 目录运行：
 
 ```powershell
 uv run --locked --no-sync scyg-agent-contracts check
@@ -95,7 +111,7 @@ uv run --locked --no-sync python -m scyg_agent.embedding_check --execute
 
 这个命令只检查 Embedding，不验证向量库或文章同步；向量库使用下述独立入口。
 
-当前 LlamaIndex 的传递依赖 `nltk 3.10.3` 命中 [CVE-2026-81726](https://nvd.nist.gov/vuln/detail/CVE-2026-81726)，截至 2026-10-18 尚无公开修复版本。受影响的是 NLTK 模型文件读写的 pathsec 边界，当前远程 Embedding 适配器不使用这些 API；依赖审计仍会报告失败，未配置忽略规则。后续升级依赖时应重新核对该项。
+Embedding 调用成功不代表生产依赖通过安全审计。依赖版本以 [uv.lock](../../../agent/uv.lock) 为准，已知漏洞和可用修复版本请查看[静态检查](#静态检查入口)中 `dependency-audit` 的最新结果。
 
 ### pgvector 最小闭环
 

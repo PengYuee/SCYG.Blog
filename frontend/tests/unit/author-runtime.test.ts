@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
 import { createApiServices } from "@/request/api-services"
 import type { HttpTransport } from "@/request/transport"
-import { createAuthorRuntime, createFakeAuthorRuntime } from "@/services/author-runtime"
+import { createAuthorRuntime } from "@/services/author-runtime"
+import { createFakeAuthorRuntime } from "../fixtures/fake-author"
 
 /** 创建不会执行网络请求的完整 transport。 */
 function transport(): HttpTransport {

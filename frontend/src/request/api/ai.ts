@@ -11,7 +11,7 @@ export interface AiApi {
   get(runId: string, auth: AiAuth, signal?: AbortSignal): Promise<AgentRun>
   resume(runId: string, body: AgentResumeRequest, key: string, signal?: AbortSignal): Promise<AgentRun>
   cancel(runId: string, key: string, auth: AiAuth, signal?: AbortSignal): Promise<AgentRun>
-  events(run: AgentRun, auth: AiAuth, signal: AbortSignal, cursor: string | undefined, emit: (frame: SseFrame) => void): Promise<void>
+  events(run: AgentRun, auth: AiAuth, signal: AbortSignal, cursor: string | undefined, emit: (frame: SseFrame) => void, onReady?: () => void): Promise<void>
 }
 export function createAiApi(client: HttpTransport, serverUrl: string): AiApi {
   return {
@@ -24,6 +24,6 @@ export function createAiApi(client: HttpTransport, serverUrl: string): AiApi {
     async get(runId, auth, signal) { return parseBoundary(zAgentRun, (await client.get(`/api/v1/runs/${encodeURIComponent(runId)}`, { authPolicy: auth, signal })).data, "AI Run") },
     async resume(runId, body, key, signal) { return parseBoundary(zAgentRun, (await client.post(`/api/v1/runs/${encodeURIComponent(runId)}/resume`, body, { authPolicy: "author", signal, headers: { "Idempotency-Key": key } })).data, "AI Run") },
     async cancel(runId, key, auth, signal) { return parseBoundary(zAgentRun, (await client.post(`/api/v1/runs/${encodeURIComponent(runId)}/cancel`, undefined, { authPolicy: auth, signal, headers: { "Idempotency-Key": key } })).data, "AI Run") },
-    events(run, auth, signal, cursor, emit) { return streamSse(serverUrl, run.streamUrl, auth, signal, cursor, emit) },
+    events(run, auth, signal, cursor, emit, onReady) { return streamSse(serverUrl, run.streamUrl, auth, signal, cursor, emit, undefined, onReady) },
   }
 }

@@ -23,7 +23,6 @@ from scyg_agent.agents.runner import (
     AgentWaitingForApproval,
 )
 from scyg_agent.domain.ports.audit_store import StoredAuditFact
-from scyg_agent.domain.ports.command_store import CommandSubmission
 from scyg_agent.domain.ports.event_store import EventCursor, StoredEvent
 from scyg_agent.domain.ports.terminal_commit import (
     TerminalCancellationRequested,
@@ -173,15 +172,6 @@ class StructuredRunner:
         assert run.id == lease.run_id
         self.calls += 1
         return self.outcome
-
-    async def resume(
-        self,
-        run: Run,
-        command: CommandSubmission,
-        lease: RunLease,
-    ) -> AgentRunOutcome:
-        assert command.run_id == run.id
-        return await self.execute(run, lease)
 
 
 class RecordingStreamStore:

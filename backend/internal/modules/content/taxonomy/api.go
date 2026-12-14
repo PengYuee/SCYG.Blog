@@ -2,7 +2,6 @@
 package taxonomy
 
 import (
-	"context"
 	"time"
 
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content"
@@ -183,29 +182,8 @@ type PublicTagPage struct {
 	TotalPages int
 }
 
-// API is the narrow taxonomy capability consumed by transport.
-type API interface {
-	GetArticleType(context.Context, GetArticleType) (ArticleTypeResult, error)
-	ListArticleTypes(context.Context, ListArticleTypes) (ArticleTypePage, error)
-	GetPublicArticleType(context.Context, GetPublicArticleType) (PublicArticleTypeResult, error)
-	ListPublicArticleTypes(context.Context, ListPublicArticleTypes) (PublicArticleTypePage, error)
-	GetTag(context.Context, GetTag) (TagResult, error)
-	ListTags(context.Context, ListTags) (TagPage, error)
-	GetPublicTag(context.Context, GetPublicTag) (PublicTagResult, error)
-	ListPublicTags(context.Context, ListPublicTags) (PublicTagPage, error)
-	CreateArticleType(context.Context, CreateArticleType) (ArticleTypeResult, error)
-	PatchArticleType(context.Context, PatchArticleType) (ArticleTypeResult, error)
-	RenameArticleType(context.Context, RenameArticleType) (ArticleTypeResult, error)
-	DeleteArticleType(context.Context, DeleteArticleType) error
-	CreateTag(context.Context, CreateTag) (TagResult, error)
-	RenameTag(context.Context, RenameTag) (TagResult, error)
-	DeleteTag(context.Context, DeleteTag) error
-}
-
 // Dependencies are the non-persistence collaborators of Service.
 type Dependencies struct {
 	Clock      content.Clock
 	Authorizer content.Authorizer
 }
-
-var _ API = (*Service)(nil)

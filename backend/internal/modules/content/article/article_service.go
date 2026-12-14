@@ -38,11 +38,6 @@ func New(db *gorm.DB, dependencies Dependencies) (*Service, error) {
 	return &Service{db: db, repo: repo, query: query, clock: dependencies.Clock, authorizer: content.AuthorizerOrDeny(dependencies.Authorizer)}, nil
 }
 
-// NewService is the named constructor retained for feature composition.
-func NewService(db *gorm.DB, dependencies Dependencies) (*Service, error) {
-	return New(db, dependencies)
-}
-
 // ValidateCreate parses creation status and article fields without database access.
 func (service *Service) ValidateCreate(input Create) (Status, error) {
 	status, err := parseCreationStatus(input.Status)
@@ -192,15 +187,15 @@ func (service *Service) reviseInTx(ctx context.Context, db *gorm.DB, input Revis
 
 // Publish transitions an article to the published state.
 func (service *Service) Publish(ctx context.Context, input Publish) (Result, error) {
-	return service.transition(ctx, input.ID, input.Version, ActionPublishArticle, func(value *Article, version Version) error { return value.Publish(version, service.clock) })
+	return service.transition(ctx, input.ID, input.Version, ActionPublishArticle, (*Article).Publish)
 }
 
 // Archive transitions an article to the archived state.
 func (service *Service) Archive(ctx context.Context, input Archive) (Result, error) {
-	return service.transition(ctx, input.ID, input.Version, ActionArchiveArticle, func(value *Article, version Version) error { return value.Archive(version, service.clock) })
+	return service.transition(ctx, input.ID, input.Version, ActionArchiveArticle, (*Article).Archive)
 }
 
-func (service *Service) transition(ctx context.Context, idRaw int64, versionRaw uint64, action content.Action, change func(*Article, Version) error) (Result, error) {
+func (service *Service) transition(ctx context.Context, idRaw int64, versionRaw uint64, action content.Action, change lifecycleChange) (Result, error) {
 	id, version, err := parseIdentity(idRaw, versionRaw)
 	if err != nil {
 		return Result{}, validation(err)
@@ -210,19 +205,9 @@ func (service *Service) transition(ctx context.Context, idRaw int64, versionRaw 
 	}
 	var out Result
 	err = service.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		repo := &Repository{db: tx}
-		value, err := repo.Find(ctx, id)
-		if err != nil {
-			return err
-		}
-		if err := change(value, version); err != nil {
-			return err
-		}
-		if err := repo.Save(ctx, value); err != nil {
-			return err
-		}
-		out = result(value)
-		return nil
+		var changeErr error
+		out, changeErr = service.applyTransition(ctx, tx, id, version, change)
+		return changeErr
 	})
 	if err == nil {
 		service.NotifyCommitted(ctx, out)
@@ -310,5 +295,3 @@ func applyPatch(value *Article, version Version, input Patch, clock Clock) error
 	}
 	return value.Revise(version, ArticleRevision{ArticleTypeID: typeID, Title: title, Slug: slug, Digest: digest, Content: body, TagIDs: tags}, clock)
 }
-
-var _ API = (*Service)(nil)

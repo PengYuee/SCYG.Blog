@@ -1,5 +1,7 @@
 # 公共 AI 搜索
 
+**目录**：[业务范围](#业务范围) · [从提问到结果](#从提问到结果) · [匿名身份](#匿名身份和恢复边界) · [公开内容](#公开内容的保证和局限) · [额度与名额](#接纳频率日额度和执行名额) · [扣除与补偿](#创建次数如何扣除与补偿) · [故障处理](#主要拒绝故障和用户动作) · [维护入口](#服务数据与维护入口)
+
 ## 业务范围
 
 公共 AI 搜索让未登录访客用自然语言查找站内已发布文章，首页以普通文章卡片展示匹配结果。它与关键词筛选采用不同的检索方式，但共用列表界面；请求使用独立匿名身份，能力固定为 search，内容范围固定为 public。
@@ -91,7 +93,8 @@ Blog 拥有匿名凭证、浏览器认证边界、IP 桶与 SSE 连接控制；A
 | 公开内容读取 | [BlogContent 公开读取](../../backend/internal/transport/grpc/blogcontent/read_service.go)、[可信身份](../../backend/internal/transport/grpc/blogcontent/server.go)、[内容 RPC 集成测试](../../backend/internal/modules/content/application/blog_content_grpc_integration_test.go) |
 | 创建、成功重放与接纳 | [控制应用](../../agent/src/scyg_agent/application/control.py)、[控制持久测试](../../agent/tests/application/test_control_postgresql.py) |
 | 日额度与执行 token | [Redis controls](../../agent/src/scyg_agent/adapters/redis/public_controls.py)、[控制测试](../../agent/tests/adapters/redis/test_public_controls.py) |
-| 实际模型、工具与恢复预算 | [生产图](../../agent/src/scyg_agent/agents/production.py)、[只读网关](../../agent/src/scyg_agent/agents/tool_gateway.py)、[预算对象](../../agent/src/scyg_agent/agents/public_policy.py)、[公共恢复测试](../../agent/tests/agents/test_public_recovery.py) |
+| 模型选择与请求限制 | [执行图装配](../../agent/src/scyg_agent/agents/factory.py)、[模型策略](../../agent/src/scyg_agent/agents/model_policy.py)、[生产工厂测试](../../agent/tests/agents/test_factory.py) |
+| 工具调用与恢复预算 | [生产运行器](../../agent/src/scyg_agent/agents/production.py)、[只读网关](../../agent/src/scyg_agent/agents/tool_gateway.py)、[预算对象](../../agent/src/scyg_agent/agents/public_policy.py)、[公共恢复测试](../../agent/tests/agents/test_public_recovery.py) |
 | 浏览器恢复与展示 | [匿名会话](../../frontend/src/services/anonymous-ai-session.ts)、[Run 生命周期](../../frontend/src/services/ai-run.ts)、[Edge 场景](../../frontend/tests/e2e/ai-workflows.spec.ts) |
 | 配置和分布式运行 | [服务运行控制](../services/agent/public-search.md)、[Blog Redis 控制实现及集成测试](../../backend/internal/platform/publicsearch/)、[根 Compose](../../compose.yaml) |
 

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, useId } from "vue"
-import { MdCatalog, MdPreview } from "md-editor-v3"
-import type { HeadList, MdHeadingId } from "md-editor-v3"
+import { MdCatalog, MdPreview, type HeadList, type MdHeadingId } from "md-editor-v3"
 import "md-editor-v3/lib/preview.css"
 import { sanitizeMarkdown } from "@/security/sanitize-markdown"
 import { currentTheme } from "@/theme/theme"

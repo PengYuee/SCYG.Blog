@@ -8,6 +8,7 @@ type Props = {
   /** 父级控制的当前文章分类标识。 */ readonly articleTypeId: number
   /** 可选择、修改和删除的版本化文章分类资源。 */ readonly articleTypes: readonly AuthorArticleType[]
   /** 父级控制的分类变更锁。 */ readonly disabled?: boolean
+  readonly writesDisabled?: boolean
 }
 
 /** 固定在列表首位的创建操作文案。 */
@@ -104,6 +105,7 @@ const moveActiveIndex = (offset: number): void => {
 const activateOption = async (index: number): Promise<void> => {
   if (props.disabled) return
   if (index === 0) {
+    if (props.writesDisabled) return
     emit("request-create-article-type")
     await closeDropdown(true)
     return
@@ -203,6 +205,9 @@ const closeFromOutside = (event: Event): void => {
 watch(() => props.disabled, (disabled) => {
   if (disabled && isOpen.value) void closeDropdown(false)
 })
+watch(() => props.articleTypes.map(item => item.id).join(","), () => {
+  if (isOpen.value) void closeDropdown(false)
+})
 
 onMounted(() => {
   document.addEventListener("pointerdown", closeFromOutside)
@@ -246,7 +251,7 @@ onBeforeUnmount(() => {
               role="option"
               class="flex min-h-11 w-full items-center px-3 text-left transition-colors duration-[var(--duration-fast)] disabled:cursor-not-allowed disabled:opacity-60"
               :class="activeIndex === 0 ? 'bg-surface-hover text-text-primary' : 'text-accent hover:bg-accent-soft'"
-              :disabled="disabled"
+              :disabled="disabled || writesDisabled"
               :aria-selected="false"
               tabindex="-1"
               @click="activateOption(0)"
@@ -276,7 +281,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="flex min-h-11 w-full items-center justify-center text-text-secondary transition-colors duration-[var(--duration-fast)] hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-60"
-                :disabled="disabled"
+                :disabled="disabled || writesDisabled"
                 :aria-label="`修改分类“${articleType.name}”`"
                 @click.stop="requestUpdate(articleType)"
               >
@@ -285,7 +290,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="flex min-h-11 w-full items-center justify-center text-text-secondary transition-colors duration-[var(--duration-fast)] hover:bg-error-soft hover:text-error disabled:cursor-not-allowed disabled:opacity-60"
-                :disabled="disabled"
+                :disabled="disabled || writesDisabled"
                 :aria-label="`删除分类“${articleType.name}”`"
                 @click.stop="requestDelete(articleType)"
               >

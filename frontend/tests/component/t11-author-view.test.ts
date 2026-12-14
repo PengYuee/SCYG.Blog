@@ -5,10 +5,11 @@ import { beforeAll, describe, expect, it, vi } from "vitest"
 import ArticleEditorView from "@/views/author/ArticleEditorView.vue"
 import TaxonomyView from "@/views/author/TaxonomyView.vue"
 import RichMarkdownEditor from "@/components/editor/RichMarkdownEditor.vue"
-import { createFakeAuthorRuntime, type AuthorRuntime } from "@/services/author-runtime"
+import type { AuthorRuntime } from "@/services/author-runtime"
+import { createFakeAuthorRuntime } from "../fixtures/fake-author"
 import type { AuthorArticleType } from "@/services/author-contracts"
 import { HttpRequestError } from "@/request/http-error"
-import { ImageUploadError, type ImageLifecycle } from "@/services/image-lifecycle"
+import { ImageUploadError } from "@/services/image-lifecycle"
 
 vi.mock("md-editor-v3", () => ({ MdEditor: { props: ["modelValue", "onUploadImg"], data: () => ({ uploadFile: new globalThis.File(["x"], "failed.png"), secondFile: new globalThis.File(["y"], "second.png") }), template: "<div><textarea data-testid='markdown-editor' :value='modelValue' @input='$emit(\"update:modelValue\", $event.target.value)' /><button data-testid='upload-image' @click='onUploadImg([uploadFile], (urls) => $emit(\"update:modelValue\", modelValue + urls[0]))'>上传</button><button data-testid='upload-two-images' @click='onUploadImg([uploadFile, secondFile], (urls) => $emit(\"update:modelValue\", modelValue + urls[0] + urls[1]))'>上传两张</button></div>" }, MdPreview: { props: ["modelValue"], template: "<div data-testid='safe-preview'>{{ modelValue }}</div>" }, MdCatalog: { template: "<nav />" } }))
 
@@ -56,6 +57,7 @@ describe("T11 author views", () => {
     // When: 用户填写标题与 Markdown 并快速点击保存两次。
     await wrapper.get("[data-testid='article-title']").setValue("T11 富文本文章")
     await wrapper.get("[data-testid='markdown-editor']").setValue("# 正文")
+    await activateArticleType(wrapper, "工程笔记")
     await wrapper.get("[data-testid='save-article']").trigger("click")
     await wrapper.get("[data-testid='save-article']").trigger("click")
     await flushPromises()
@@ -133,11 +135,15 @@ describe("T11 author views", () => {
     // Given: 首次删除使用旧版本并收到冲突，刷新返回新版本。
     const stale: AuthorArticleType = { id: 1, name: "工程笔记", imageUrl: null, menu: 1, version: 1 }; const refreshed = { ...stale, version: 2 }
     const base = createFakeAuthorRuntime(); const listArticleTypes = vi.fn(base.taxonomy.listArticleTypes).mockResolvedValueOnce([stale]).mockResolvedValueOnce([refreshed]).mockResolvedValueOnce([])
-    const deleteArticleType = vi.fn(base.taxonomy.deleteArticleType).mockRejectedValueOnce(new HttpRequestError("版本冲突", 409, "CONFLICT", null)).mockResolvedValueOnce(undefined)
+    const deleteArticleType = vi.fn(base.taxonomy.deleteArticleType).mockRejectedValueOnce(new HttpRequestError("版本冲突", 412, "CONFLICT", null)).mockResolvedValueOnce(undefined)
     const runtime = { ...base, taxonomy: { ...base.taxonomy, listArticleTypes, deleteArticleType } }; const wrapper = await mountEditor(runtime); await flushPromises(); await openArticleTypes(wrapper)
     // When: 用户确认旧版本删除，再按提示重新确认。
     await wrapper.get("button[aria-label='删除分类“工程笔记”']").trigger("click"); await flushPromises(); modalButton("confirm-delete-article-type").click(); await flushPromises()
     expect(document.body.textContent).toContain("请再次确认"); expect(deleteArticleType).toHaveBeenLastCalledWith({ id: 1, version: 1 })
+    expect(document.body.querySelector('[data-testid="confirm-delete-article-type"]')).toBeNull()
+    await openArticleTypes(wrapper)
+    await wrapper.get("button[aria-label='删除分类“工程笔记”']").trigger("click")
+    await flushPromises()
     modalButton("confirm-delete-article-type").click(); await flushPromises()
     // Then: 第二次删除严格使用刷新后的版本。
     expect(deleteArticleType).toHaveBeenLastCalledWith({ id: 1, version: 2 }); wrapper.unmount()
@@ -159,7 +165,7 @@ describe("T11 author views", () => {
   it("preserves selection when deleting a different category", async () => {
     // Given: 选择工程笔记，同时列表中还有待删除的后端分类。
     const first: readonly AuthorArticleType[] = [{ id: 1, name: "工程笔记", imageUrl: null, menu: 1, version: 1 }, { id: 2, name: "后端", imageUrl: null, menu: 2, version: 3 }]
-    const base = createFakeAuthorRuntime(); const listArticleTypes = vi.fn(base.taxonomy.listArticleTypes).mockResolvedValueOnce(first).mockResolvedValueOnce([first[0]])
+    const base = createFakeAuthorRuntime(); const listArticleTypes = vi.fn(base.taxonomy.listArticleTypes).mockResolvedValueOnce(first).mockResolvedValueOnce(first.slice(0, 1))
     const runtime = { ...base, taxonomy: { ...base.taxonomy, listArticleTypes } }; const wrapper = await mountEditor(runtime); await flushPromises(); await activateArticleType(wrapper, "工程笔记"); await openArticleTypes(wrapper)
     // When: 用户删除未选中的后端分类。
     await wrapper.get("button[aria-label='删除分类“后端”']").trigger("click"); await flushPromises(); modalButton("confirm-delete-article-type").click(); await flushPromises()
@@ -170,7 +176,7 @@ describe("T11 author views", () => {
   it("keeps create modal input and selection retryable when mutation rejects", async () => {
     // Given: 已选分类且创建仓储第一次拒绝、第二次成功。
     const base = createFakeAuthorRuntime(); const created: AuthorArticleType = { id: 2, name: "可重试分类", imageUrl: null, menu: 2, version: 1 }
-    const createArticleType = vi.fn(base.taxonomy.createArticleType).mockRejectedValueOnce(new HttpRequestError("请求失败", 503, "UPSTREAM", null)).mockResolvedValueOnce(created)
+    const createArticleType = vi.fn(base.taxonomy.createArticleType).mockRejectedValueOnce(new HttpRequestError("请求被拒绝", 400, "INVALID", null)).mockResolvedValueOnce(created)
     const runtime = { ...base, taxonomy: { ...base.taxonomy, createArticleType } }; const wrapper = await mountEditor(runtime); await flushPromises(); await activateArticleType(wrapper, "工程笔记"); await activateArticleType(wrapper, "新增分类")
     const input = document.body.querySelector("[data-testid='article-type-name']"); if (!(input instanceof HTMLInputElement)) throw new TypeError("缺少分类名称输入框")
     input.value = "可重试分类"; input.dispatchEvent(new Event("input", { bubbles: true })); await flushPromises(); modalButton("submit-create-article-type").click(); await flushPromises()
@@ -181,7 +187,7 @@ describe("T11 author views", () => {
 
   it("keeps delete target and selection retryable when mutation rejects", async () => {
     // Given: 删除仓储第一次拒绝、第二次成功。
-    const base = createFakeAuthorRuntime(); const deleteArticleType = vi.fn(base.taxonomy.deleteArticleType).mockRejectedValueOnce(new HttpRequestError("请求失败", 503, "UPSTREAM", null)).mockResolvedValueOnce(undefined)
+    const base = createFakeAuthorRuntime(); const deleteArticleType = vi.fn(base.taxonomy.deleteArticleType).mockRejectedValueOnce(new HttpRequestError("请求被拒绝", 409, "CONFLICT", null)).mockResolvedValueOnce(undefined)
     const runtime = { ...base, taxonomy: { ...base.taxonomy, deleteArticleType } }; const wrapper = await mountEditor(runtime); await flushPromises(); await activateArticleType(wrapper, "工程笔记"); await openArticleTypes(wrapper)
     await wrapper.get("button[aria-label='删除分类“工程笔记”']").trigger("click"); await flushPromises(); modalButton("confirm-delete-article-type").click(); await flushPromises()
     // When/Then: 失败保留目标、选择和确认框，第二次确认可直接重试。
@@ -199,6 +205,7 @@ describe("T11 author views", () => {
     const input = document.body.querySelector("input")
     if (!(input instanceof HTMLInputElement)) throw new TypeError("taxonomy modal input missing")
     input.value = "守卫标签"; input.dispatchEvent(new Event("input", { bubbles: true }))
+    await flushPromises()
     const createButton = [...document.body.querySelectorAll("button")].find((button) => button.textContent === "创建")
     if (!(createButton instanceof HTMLButtonElement)) throw new TypeError("taxonomy create button missing")
     createButton.click(); await flushPromises()
@@ -217,6 +224,7 @@ describe("T11 author views", () => {
     const wrapper = mount(ArticleEditorView, { props: { runtime }, global: { plugins: [createPinia(), router] } })
     await flushPromises()
     // When: 用户保存草稿。
+    await activateArticleType(wrapper, "工程笔记")
     await wrapper.get("[data-testid='save-article']").trigger("click"); await flushPromises()
     // Then: 保存锁释放，且共享 Toast 给出可重试反馈。
     expect(wrapper.get("[data-testid='save-article']").attributes("disabled")).toBeUndefined()
@@ -237,6 +245,7 @@ describe("T11 author views", () => {
     const wrapper = mount(ArticleEditorView, { props: { runtime }, global: { plugins: [createPinia(), router] } })
     await flushPromises()
     // When: 编辑器先插入远程 URL，再尝试保存文章。
+    await activateArticleType(wrapper, "工程笔记")
     await wrapper.get("[data-testid='upload-image']").trigger("click"); await flushPromises()
     await wrapper.get("[data-testid='save-article']").trigger("click"); await flushPromises()
     // Then: 失败保存保留正文反馈，并严格取消上传返回的 id。
@@ -253,6 +262,7 @@ describe("T11 author views", () => {
     const wrapper = mount(ArticleEditorView, { props: { runtime }, global: { plugins: [createPinia(), router] } })
     await flushPromises()
     // When: 上传图片、保存文章并离开页面。
+    await activateArticleType(wrapper, "工程笔记")
     await wrapper.get("[data-testid='upload-image']").trigger("click"); await flushPromises()
     await wrapper.get("[data-testid='save-article']").trigger("click"); await flushPromises()
     wrapper.unmount(); await flushPromises()
@@ -307,7 +317,7 @@ describe("T11 author views", () => {
 
   it("does not emit a markdown update when image upload rejects", async () => {
     // Given: 保持原文且上传失败的受控编辑器。
-    const images: ImageLifecycle = { preview: () => "blob:failed", async upload() { throw new ImageUploadError("upload rejected") }, retainForCancel() {}, commit() {}, async cancel() { return true } }
+    const images = { async upload() { throw new ImageUploadError("upload rejected") }, retainForCancel() {} }
     const wrapper = mount(RichMarkdownEditor, { props: { modelValue: "原始正文", images } })
     // When: md-editor 发起图片上传。
     await wrapper.get("[data-testid='upload-image']").trigger("click"); await flushPromises()
@@ -320,12 +330,9 @@ describe("T11 author views", () => {
     // Given: 同批第一张成功、第二张失败的受控编辑器。
     const retainForCancel = vi.fn()
     let uploadCount = 0
-    const images: ImageLifecycle = {
-      preview: () => "blob:partial",
+    const images = {
       async upload() { uploadCount += 1; if (uploadCount === 2) throw new ImageUploadError("second rejected"); return "https://api.test/first.png" },
       retainForCancel,
-      commit() {},
-      async cancel() { return true },
     }
     const wrapper = mount(RichMarkdownEditor, { props: { modelValue: "原始正文", images } })
     // When: md-editor 发起两张图片上传。

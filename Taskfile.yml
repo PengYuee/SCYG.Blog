@@ -75,6 +75,14 @@ tasks:
       - task: agent:install
       - uv run --locked --no-sync --project agent pytest
 
+  agent:test:source:
+    desc: 直接测试当前 Agent 源码，复用已安装的依赖与生成的绑定
+    dir: agent
+    env:
+      PYTHONPATH: '{{.ROOT_DIR}}/agent/src'
+    cmds:
+      - uv run --locked --no-sync python -m pytest -q {{.CLI_ARGS}}
+
   agent:build:
     desc: Generate protobuf bindings before building wheel and sdist
     cmds:

@@ -30,7 +30,8 @@ from scyg_agent.adapters.redis.public_controls import (
     PublicQuotaExceededError,
     PublicReservation,
 )
-from scyg_agent.agents.contracts import Capability
+from scyg_agent.agents.contracts import ApprovalRequest, Capability
+from scyg_agent.application import control_transaction
 from scyg_agent.application.control import (
     KEY_LOCK_NAMESPACE,
     ControlApplication,
@@ -41,6 +42,7 @@ from scyg_agent.application.control import (
 )
 from scyg_agent.application.event_subscription import EventSubscriptionService
 from scyg_agent.config import PublicSearchSettings
+from scyg_agent.domain.ports.event_store import AppendRequest, EventIdentityConflict
 from scyg_agent.domain.runs import ContentScope, ExecutionOwnerId, Run, RunId, RuntimeKind
 from scyg_agent.domain.runs.repository import ClaimRequest
 from tests.adapters.database.t12_postgres_support import anyio_backend, t12_database
@@ -184,6 +186,9 @@ async def test_resume_preserves_payload_presence_and_new_key_cannot_replace_deci
 ) -> None:
     _, sessions = t12_database
     app = application(sessions)
+    approval = ApprovalRequest(
+        interaction_id="opaque-interaction", title="Draft", outline="Outline"
+    )
     first = await app.create(
         "owner",
         str(uuid4()),
@@ -207,12 +212,12 @@ async def test_resume_preserves_payload_presence_and_new_key_cannot_replace_deci
                 status="pending",
                 requested_at=run.created_at,
                 request_semantic_digest="0" * 64,
-                request_payload={"title": "draft"},
+                request_payload=approval.model_dump(mode="json"),
             ),
         )
     waiting = await app.get("owner", first.run_id, content_scope=ContentScope.AUTHOR)
     assert waiting.interaction is not None
-    assert waiting.interaction.payload == {"title": "draft"}
+    assert waiting.interaction.payload == approval.model_dump(mode="json")
     resumed = await app.resume(
         "owner",
         str(uuid4()),
@@ -234,6 +239,76 @@ async def test_resume_preserves_payload_presence_and_new_key_cannot_replace_deci
         assert interaction.payload_present is present
         assert interaction.response_payload is None
         assert interaction.decision == "approve"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("failure", ["cancel_event", "resume_event", "approval_identity"])
+async def test_rejected_control_keeps_wait_state_and_key_available(
+    t12_database: DatabaseFixture, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    _, sessions = t12_database
+    app = application(sessions)
+    run = await app.create(
+        "owner",
+        str(uuid4()),
+        Capability.WRITE,
+        b'{"topic":"article"}',
+        content_scope=ContentScope.AUTHOR,
+    )
+    key = str(uuid4())
+    command = ResumeCommand(run.run_id, "approval", "approve", None)
+    approval = ApprovalRequest(
+        interaction_id="other" if failure == "approval_identity" else command.interaction_id,
+        title="Draft",
+        outline="Outline",
+    )
+    async with sessions.begin() as session:
+        row = (await session.execute(select(RunRecord))).scalar_one()
+        row.status = "waiting_input"
+        row.pending_interaction_id = command.interaction_id
+        revision = row.revision
+        session.add(
+            InteractionRecord(
+                interaction_id=command.interaction_id,
+                run_id=run.run_id,
+                kind=approval.kind,
+                status="pending",
+                requested_at=row.created_at,
+                request_semantic_digest="0" * 64,
+                request_payload=approval.model_dump(mode="json"),
+            )
+        )
+
+    async def conflict(
+        session: AsyncSession, request: AppendRequest, _channel: str
+    ) -> EventIdentityConflict:
+        await session.flush()
+        return EventIdentityConflict(request.events[0].event_id)
+
+    if failure != "approval_identity":
+        monkeypatch.setattr(control_transaction, "append_events_locked", conflict)
+    operation = (
+        app.cancel("owner", key, run.run_id, content_scope=ContentScope.AUTHOR)
+        if failure == "cancel_event"
+        else app.resume("owner", key, command, content_scope=ContentScope.AUTHOR)
+    )
+    with pytest.raises(ControlError) as error:
+        _ = await operation
+    assert error.value.code == "INTERNAL"
+    async with sessions() as session:
+        row = (await session.execute(select(RunRecord))).scalar_one()
+        assert (row.status, row.revision) == ("waiting_input", revision)
+        assert row.pending_interaction_id == command.interaction_id
+        pending = (await session.execute(select(InteractionRecord))).scalar_one()
+        assert pending.status == "pending"
+        assert pending.decision is None
+        assert (
+            await session.execute(
+                select(SuccessfulOperationRecord).where(
+                    SuccessfulOperationRecord.idempotency_key == UUID(key)
+                )
+            )
+        ).scalar_one_or_none() is None
 
 
 @pytest.mark.anyio
@@ -413,6 +488,9 @@ async def test_unpersistable_resume_preserves_interaction_and_reusable_success_k
                 status="pending",
                 requested_at=run.created_at,
                 request_semantic_digest="0" * 64,
+                request_payload=ApprovalRequest(
+                    interaction_id="persistence-interaction", title="Draft", outline="Outline"
+                ).model_dump(mode="json"),
             ),
         )
     key = str(uuid4())
@@ -546,6 +624,35 @@ async def test_public_admission_replay_and_owner_scope(t12_database: DatabaseFix
 
 
 @pytest.mark.anyio
+async def test_concurrent_public_retries_consume_quota_once(t12_database: DatabaseFixture) -> None:
+    _, sessions = t12_database
+    controls = QuotaControls()
+    app = public_application(sessions, controls)
+    key = str(uuid4())
+    results: list[ControlSnapshot] = []
+
+    async def search() -> None:
+        snapshot = await app.create(
+            "anonymous",
+            key,
+            Capability.SEARCH,
+            b'{"query":"public"}',
+            content_scope=ContentScope.PUBLIC,
+        )
+        results.append(snapshot)
+
+    async with anyio.create_task_group() as group:
+        _ = group.start_soon(search)
+        _ = group.start_soon(search)
+
+    assert len(results) == 2
+    assert results[0].run_id == results[1].run_id
+    assert len(controls.reserved) == 1
+    assert controls.consumed == controls.reserved
+    assert not controls.refunded
+
+
+@pytest.mark.anyio
 async def test_public_prevalidation_quota_and_definite_rollback(
     t12_database: DatabaseFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -587,6 +694,7 @@ async def test_public_prevalidation_quota_and_definite_rollback(
             b'{"query":"valid"}',
             content_scope=ContentScope.PUBLIC,
         )
+    assert len(controls.reserved) == 1
     assert controls.refunded == controls.reserved
     assert not controls.consumed
 

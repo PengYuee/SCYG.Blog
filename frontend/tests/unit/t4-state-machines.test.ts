@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { createArticleFeed, type ArticleFeedApi } from "@/stores/article-feed"
 import { createTaxonomy, type TaxonomyApi } from "@/stores/taxonomy"
 import { buildSearchUrl, groupHomepageArticles, searchLoadedArticles, selectRecommendations } from "@/utils/search"
@@ -7,7 +7,7 @@ import type { ArticleDetail } from "@/types/article"
 
 /** 创建稳定文章测试数据。 */
 function article(id: number, category = 1, visited = 0): ArticleDetail {
-  return { id, title: `Title ${id}`, slug: `article-${id}`, digest: `Digest ${id}`, markdown: `Body ${id}`, articleTypeId: category, tagIds: [id + 10], status: 2, support: 0, comment: 0, visited, version: 1, createdAt: `2026-07-${String(id).padStart(2, "0")}T00:00:00Z`, updatedAt: null }
+  return { id, title: `Title ${id}`, slug: `article-${id}`, digest: `Digest ${id}`, markdown: `Body ${id}`, articleTypeId: category, articleType: { id: category, name: "前端", imageUrl: null }, tagIds: [id + 10], status: 2, support: 0, comment: 0, visited, version: 1, createdAt: `2026-07-${String(id).padStart(2, "0")}T00:00:00Z`, updatedAt: null }
 }
 
 /** 创建只读分页结果。 */
@@ -54,18 +54,16 @@ describe("article feed state machine", () => {
     expect(api.requestedPages).toEqual([0])
   })
 
-  it("resets filters atomically to page zero and restores route-keyed scroll", async () => {
+  it("resets filters atomically to page zero", async () => {
     // Given: one loaded page and remembered scroll offsets.
     const api = new FakeFeedApi([page([article(1)], 0, 2, 2), page([article(2, 1)], 0, 1, 1)])
     const feed = createArticleFeed(api, 2)
-    await feed.loadNext(); feed.rememberScroll("/?category=1", 420); feed.rememberScroll("/?category=2", 80)
+    await feed.loadNext()
     // When: filters change and loading restarts.
     feed.resetFilters({ articleTypeId: 2, tagId: 9 }); await feed.loadNext()
     // Then: no stale rows survive and route restoration is deterministic.
     expect(api.requestedPages).toEqual([0, 0])
     expect(feed.state.items.map(({ id }) => id)).toEqual([2])
-    expect(feed.restoreScroll("/?category=1")).toBe(420)
-    expect(feed.restoreScroll("/?missing")).toBe(0)
   })
 
   it("discards a stale response after filters reset", async () => {

@@ -1,6 +1,6 @@
 # Backend Agent 规则
 
-Go 1.26.8 模块化单体基础工程。本目录是仓库中唯一的 Go module。
+Go 1.26.12 模块化单体基础工程。本目录是仓库中唯一的 Go module。
 
 ## 文档
 
@@ -20,7 +20,7 @@ Go 1.26.8 模块化单体基础工程。本目录是仓库中唯一的 Go module
 
 ## 固定环境
 
-- Go：`1.26.8`；
+- Go：`1.26.12`；
 - Go 构建镜像的固定版本与摘要以 `Taskfile.yml` 的 `GO_IMAGE` 为准；
 - PostgreSQL：`postgres:17.5@sha256:aadf2c0696f5ef357aa7a68da995137f0cf17bad0bf6e1f17de06ae5c769b302`；
 - Task：`v3.49.1`；可以使用 `go run github.com/go-task/task/v3/cmd/task@v3.49.1 <task>`，或安装该精确版本。
@@ -41,7 +41,8 @@ Go 1.26.8 模块化单体基础工程。本目录是仓库中唯一的 Go module
 ## 模块组织与交付规则
 
 - 文件组织以业务为先：先识别业务主体、生命周期、不变量、事务边界或独立变更原因，再在该业务边界内拆分技术职责。不得创建跨业务的通用 `query.go` 或 `write.go` 桶文件；
-- 当一个 package 包含多个业务主体时，使用 `<business>_<role>.go`。每个文件必须有一个主要职责；Service、Repository、持久化 Record 和 Mapper 不得混写。辅助函数可以留在其所属职责文件中；
+- 同一 package 有多个业务主体时，优先用 `<business>_<role>.go`。业务决策和数据库访问分开；同一业务的查询可以集中维护，专用的查询结构和转换函数可以放在使用它们的文件中。只读查询可以直接返回业务结果，无需构造写入实体；
+- 只有需要隔离依赖、复用业务规则或协调多个动作时，才增加接口或中间层。已有构造器和业务方法能直接使用时，不另建同签名转发；
 - 使用明确的职责后缀，例如 `_service.go`、`_query_service.go`、`_repository.go`、`_query_repository.go`、`_record.go`、`_projection.go`、`_mapper.go`、`_validation.go`、`_errors.go`、`_transaction.go`、`_blob.go` 和 `_cleanup.go`。`api.go`、`security.go` 和 `clock.go` 可以作为 package 导航锚点；
 - 带 GORM tag 的数据库行结构是持久化 Record，不是领域实体。优先使用 `<business>_record.go` 或 `<business>_gorm.go`；如果通用的 `model.go` 会掩盖类型到底是领域对象、API 结果、Projection 还是数据库行，则不得使用它；
 - 大文件应先按业务边界拆分，再按读写机制拆分。当代码包含不同不变量、授权规则、事务所有权、数据表或变更原因时进行拆分；不得仅为了一个函数一个文件而拆分。文件大小只是 review 触发条件，不是硬阈值；

@@ -55,17 +55,8 @@ func DefaultDependencies() Dependencies {
 		NewArticle: func(resource Database, authorizer content.Authorizer, clock content.Clock) (*article.Service, error) {
 			return article.New(resource.GORM(), article.Dependencies{Clock: clock, Authorizer: authorizer})
 		},
-		NewTaxonomy: func(resource Database, authorizer content.Authorizer, clock content.Clock) (*taxonomy.Service, error) {
-			return taxonomy.New(resource.GORM(), taxonomy.Dependencies{Clock: clock, Authorizer: authorizer})
-		},
 		NewImage: func(resource Database, authorizer content.Authorizer, currentAuthor content.CurrentAuthorProvider, filesystem *blobstorage.Filesystem, policy image.Policy, clock content.Clock) (*image.Service, error) {
 			return image.New(resource.GORM(), image.Dependencies{Authorizer: authorizer, CurrentAuthor: currentAuthor, Blob: image.NewFilesystemBlob(filesystem, policy), Clock: clock, Policy: policy})
-		},
-		NewArticleImages: func(resource Database, authorizer content.Authorizer, currentAuthor content.CurrentAuthorProvider, clock content.Clock, articles *article.Service, images *image.Service) (*application.ArticleImages, error) {
-			return application.NewArticleImages(application.Dependencies{DB: resource.GORM(), Clock: clock, Authorizer: authorizer, CurrentAuthor: currentAuthor, Articles: articles, Images: images})
-		},
-		NewArticleResponses: func(resource Database, articles *article.Service, categories *taxonomy.Service, images *application.ArticleImages) (*application.ArticleResponses, error) {
-			return application.NewArticleResponses(resource.GORM(), articles, categories, images)
 		},
 		NewImageCleanup: func(resource Database, filesystem *blobstorage.Filesystem, policy image.Policy, clock content.Clock) (CleanupRunner, error) {
 			return image.NewDatabaseCleanup(resource.GORM(), image.NewFilesystemBlob(filesystem, policy), clock, policy)
@@ -198,12 +189,9 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 		stack = append(stack, cleanupStep{name: "article index Redis", close: func(context.Context) error { return indexPublisher.Close() }})
 		articleService = articleService.WithIndexNotifier(articleIndexNotifier{publisher: indexPublisher, logger: logger})
 	}
-	taxonomyService, err := dependencies.NewTaxonomy(db, authorizer, clock)
+	taxonomyService, err := taxonomy.New(db.GORM(), taxonomy.Dependencies{Clock: clock, Authorizer: authorizer})
 	if err != nil {
 		return nil, fail(ctx, fmt.Errorf("构造 taxonomy feature: %w", err))
-	}
-	if taxonomyService == nil {
-		return nil, fail(ctx, errors.New("taxonomy feature 构造器返回空结果"))
 	}
 	imageService, err := dependencies.NewImage(db, authorizer, currentAuthor, imageFilesystem, imagePolicy, clock)
 	if err != nil {
@@ -212,19 +200,20 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 	if imageService == nil {
 		return nil, fail(ctx, errors.New("图片 feature 构造器返回空结果"))
 	}
-	articleImages, err := dependencies.NewArticleImages(db, authorizer, currentAuthor, clock, articleService, imageService)
+	articleImages, err := application.NewArticleImages(application.Dependencies{
+		DB: db.GORM(), Clock: clock, Authorizer: authorizer, CurrentAuthor: currentAuthor,
+		Articles: articleService, Images: imageService,
+	})
 	if err != nil {
 		return nil, fail(ctx, fmt.Errorf("构造文章图片协作: %w", err))
 	}
-	if articleImages == nil {
-		return nil, fail(ctx, errors.New("文章图片协作构造器返回空结果"))
-	}
-	articleResponses, err := dependencies.NewArticleResponses(db, articleService, taxonomyService, articleImages)
+	articleQueries, err := application.NewArticleQueries(db.GORM(), articleService, taxonomyService)
 	if err != nil {
-		return nil, fail(ctx, fmt.Errorf("构造文章响应协作: %w", err))
+		return nil, fail(ctx, fmt.Errorf("构造文章查询: %w", err))
 	}
-	if articleResponses == nil {
-		return nil, fail(ctx, errors.New("文章响应协作构造器返回空结果"))
+	articleCommands, err := application.NewArticleCommands(db.GORM(), articleService, taxonomyService, articleImages)
+	if err != nil {
+		return nil, fail(ctx, fmt.Errorf("构造文章写入: %w", err))
 	}
 	var integration *agentIntegration
 	var agentOptions *rest.AgentOptions
@@ -280,7 +269,11 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 	if err != nil {
 		return nil, fail(ctx, fmt.Errorf("构造健康检查: %w", err))
 	}
-	mount, err := dependencies.NewREST(rest.Options{ArticleQueries: articleResponses, ArticleCommands: articleResponses, ArticleDeleter: articleService, Taxonomy: taxonomyService, Images: imageService, ImagePolicy: imagePolicy, Health: health, DocsEnabled: cfg.Docs().Enabled(), TokenVerifier: tokenService, Login: loginService, Agent: agentOptions})
+	mount, err := dependencies.NewREST(rest.Options{
+		ArticleQueries: articleQueries, ArticleCommands: articleCommands, ArticleDeleter: articleService,
+		Taxonomy: taxonomyService, Images: imageService, ImagePolicy: imagePolicy,
+		Health: health, DocsEnabled: cfg.Docs().Enabled(), TokenVerifier: tokenService, Login: loginService, Agent: agentOptions,
+	})
 	if err != nil {
 		return nil, fail(ctx, fmt.Errorf("构造 REST: %w", err))
 	}

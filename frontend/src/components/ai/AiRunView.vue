@@ -6,7 +6,7 @@ import { useApiServices } from "@/request/api-services"
 import { useAuthSession } from "@/services/auth-session"
 import { authorTabSubject, onAuthorSessionChange } from "@/services/ai-session-state"
 import { ensureAnonymousSession, onAnonymousSessionChange } from "@/services/anonymous-ai-session"
-import { createAiRun, RUN_STATUS_LABELS, isTerminalRun } from "@/services/ai-run"
+import { createAiRun, RUN_STATUS_LABELS, isTerminalRun, type AiRunController } from "@/services/ai-run"
 import AiError from "@/components/ai/AiError.vue"
 import AiResult from "@/components/ai/AiResult.vue"
 import AiInteraction from "@/components/ai/AiInteraction.vue"
@@ -17,7 +17,6 @@ const author = props.anonymous ? undefined : useAuthSession()
 const bootError = ref<unknown>(null)
 // A component instance owns exactly one lifecycle, including on same-route param changes.
 let lifecycle: AiRunController | undefined
-import type { AiRunController } from "@/services/ai-run"
 const state = ref<AiRunController["state"] | null>(null)
 let bootGeneration = 0
 let bootController: AbortController | undefined

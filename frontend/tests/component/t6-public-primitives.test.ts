@@ -32,6 +32,7 @@ const article = (id: number): ArticleSummary => ({
   digest: `第 ${id} 篇文章摘要`,
   markdown: "正文",
   articleTypeId: 1,
+  articleType: { id: 1, name: "前端", imageUrl: null },
   tagIds: [1],
   status: 1,
   support: 2,
@@ -109,7 +110,7 @@ describe("T6 public desktop primitives", () => {
     const wrapper = mount(HeroSearch, { attachTo: document.body, props: { compact, mode: "ai", question: "question" } })
     if (compact) await wrapper.get(".compact-question").trigger("click")
     await wrapper.get(".search-options-trigger").trigger("click")
-    wrapper.get('input[type="number"]').element.focus()
+    wrapper.get<HTMLInputElement>('input[type="number"]').element.focus()
     // When: 用户在数字输入中按 Escape。
     await wrapper.get('input[type="number"]').trigger("keydown", { key: "Escape" })
     await flushPromises()

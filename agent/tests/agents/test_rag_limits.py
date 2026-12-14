@@ -11,7 +11,7 @@ from langgraph.prebuilt import ToolNode
 
 from scyg_agent.adapters.blog_grpc.contracts import ArticleResult, BlogFailure, FailureKind
 from scyg_agent.agents.context import AgentRequestContext
-from scyg_agent.agents.production import PublicAgentState
+from scyg_agent.agents.model_policy import PublicAgentState
 from scyg_agent.agents.public_policy import PolicyLimitError
 from scyg_agent.agents.rag_search import RagSearch
 from scyg_agent.agents.rag_sources import RagSourceInvalidatedError

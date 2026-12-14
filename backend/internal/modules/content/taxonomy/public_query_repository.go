@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+
+	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/internal/articlevisibility"
 )
 
 type publicArticleTypeProjectionRow struct {
@@ -23,7 +25,7 @@ type publicTagProjectionRow struct {
 	ArticleCount int64  `gorm:"column:article_count"`
 }
 
-func (repo *repository) listPublicArticleTypes(ctx context.Context, name string, page, size int) ([]publicArticleTypeProjectionRow, int64, error) {
+func (repo *Repository) listPublicArticleTypes(ctx context.Context, name string, page, size int) ([]publicArticleTypeProjectionRow, int64, error) {
 	query := repo.publicArticleTypeQuery(ctx, name)
 	var total int64
 	if err := query.Session(&gorm.Session{}).Distinct("at.id").Count(&total).Error; err != nil {
@@ -36,7 +38,7 @@ func (repo *repository) listPublicArticleTypes(ctx context.Context, name string,
 	return rows, total, nil
 }
 
-func (repo *repository) findPublicArticleType(ctx context.Context, id int64) (publicArticleTypeProjectionRow, error) {
+func (repo *Repository) findPublicArticleType(ctx context.Context, id int64) (publicArticleTypeProjectionRow, error) {
 	var row publicArticleTypeProjectionRow
 	result := repo.publicArticleTypeQuery(ctx, "").Where("at.id = ?", id).Select("at.id, at.name, at.image, at.version, COUNT(a.id) AS article_count").Group("at.id, at.name, at.image, at.version").Take(&row)
 	if result.Error != nil {
@@ -48,15 +50,16 @@ func (repo *repository) findPublicArticleType(ctx context.Context, id int64) (pu
 	return row, nil
 }
 
-func (repo *repository) publicArticleTypeQuery(ctx context.Context, name string) *gorm.DB {
-	query := repo.db.WithContext(ctx).Table("article_types AS at").Joins("JOIN articles AS a ON a.article_type_id = at.id AND a.status = 2 AND a.is_deleted = false").Where("at.is_deleted = false")
+func (repo *Repository) publicArticleTypeQuery(ctx context.Context, name string) *gorm.DB {
+	query := repo.db.WithContext(ctx).Table("article_types AS at").Joins("JOIN articles AS a ON a.article_type_id = at.id").
+		Where("at.is_deleted = false").Where(articlevisibility.PublicPredicate, articlevisibility.PublishedStatus)
 	if value := strings.TrimSpace(name); value != "" {
 		query = query.Where("at.name ILIKE ?", "%"+value+"%")
 	}
 	return query
 }
 
-func (repo *repository) listPublicTags(ctx context.Context, name string, page, size int) ([]publicTagProjectionRow, int64, error) {
+func (repo *Repository) listPublicTags(ctx context.Context, name string, page, size int) ([]publicTagProjectionRow, int64, error) {
 	query := repo.publicTagQuery(ctx, name)
 	var total int64
 	if err := query.Session(&gorm.Session{}).Distinct("t.id").Count(&total).Error; err != nil {
@@ -69,7 +72,7 @@ func (repo *repository) listPublicTags(ctx context.Context, name string, page, s
 	return rows, total, nil
 }
 
-func (repo *repository) findPublicTag(ctx context.Context, id int64) (publicTagProjectionRow, error) {
+func (repo *Repository) findPublicTag(ctx context.Context, id int64) (publicTagProjectionRow, error) {
 	var row publicTagProjectionRow
 	result := repo.publicTagQuery(ctx, "").Where("t.id = ?", id).Select("t.id, t.name, t.version, COUNT(a.id) AS article_count").Group("t.id, t.name, t.version").Take(&row)
 	if result.Error != nil {
@@ -81,8 +84,9 @@ func (repo *repository) findPublicTag(ctx context.Context, id int64) (publicTagP
 	return row, nil
 }
 
-func (repo *repository) publicTagQuery(ctx context.Context, name string) *gorm.DB {
-	query := repo.db.WithContext(ctx).Table("tags AS t").Joins("JOIN article_tags AS at ON at.tag_id = t.id").Joins("JOIN articles AS a ON a.id = at.article_id AND a.status = 2 AND a.is_deleted = false").Where("t.is_deleted = false")
+func (repo *Repository) publicTagQuery(ctx context.Context, name string) *gorm.DB {
+	query := repo.db.WithContext(ctx).Table("tags AS t").Joins("JOIN article_tags AS at ON at.tag_id = t.id").Joins("JOIN articles AS a ON a.id = at.article_id").
+		Where("t.is_deleted = false").Where(articlevisibility.PublicPredicate, articlevisibility.PublishedStatus)
 	if value := strings.TrimSpace(name); value != "" {
 		query = query.Where("t.name ILIKE ?", "%"+value+"%")
 	}

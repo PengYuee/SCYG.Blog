@@ -2,8 +2,7 @@
 import { ArrowRightEndOnRectangleIcon } from "@heroicons/vue/24/outline"
 import { nextTick, ref, watch } from "vue"
 import BlogFooter from "@/components/public/BlogFooter.vue"
-import BlogHeader from "@/components/public/BlogHeader.vue"
-import type { ObserverFactory } from "@/components/public/BlogHeader.vue"
+import BlogHeader, { type ObserverFactory } from "@/components/public/BlogHeader.vue"
 import HeroSearch from "@/components/public/HeroSearch.vue"
 import HeroProfile from "@/components/public/HeroProfile.vue"
 

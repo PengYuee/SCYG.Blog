@@ -2,7 +2,6 @@
 package article
 
 import (
-	"context"
 	"time"
 
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content"
@@ -111,15 +110,6 @@ type Page struct {
 type PatchPreview struct {
 	Article *Article
 	Keys    []string
-}
-
-// API exposes article read and lifecycle operations to consumers.
-type API interface {
-	Get(context.Context, Get) (Result, error)
-	List(context.Context, List) (Page, error)
-	Delete(context.Context, Delete) error
-	Publish(context.Context, Publish) (Result, error)
-	Archive(context.Context, Archive) (Result, error)
 }
 
 // Dependencies supplies shared collaborators to the article service.

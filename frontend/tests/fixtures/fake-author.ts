@@ -1,9 +1,21 @@
-import type { AuthorArticleRepository, AuthorArticleType, AuthorTag, AuthorTaxonomyRepository } from "@/services/author-contracts"
+import type { AuthorArticleType, AuthorTag } from "@/services/author-contracts"
+import type { AuthorRuntime } from "@/services/author-runtime"
+import { createMutationGuard } from "@/services/mutation-guard"
 import type { ArticleCreateRequest, ArticleDetail, ArticleUpdateRequest } from "@/types/article"
 import type { ArticleTypeCreate, ArticleTypeUpdateRequest, TagUpdateRequest } from "@/types/taxonomy"
 
 /** Fake 作者调用记录，仅供隔离测试使用。 */
 export type FakeAuthorCalls = { articleWrites: number; uploads: number; imageDeletes: number; taxonomyWrites: number }
+type AuthorArticleRepository = AuthorRuntime["articles"]
+type AuthorTaxonomyRepository = AuthorRuntime["taxonomy"]
+
+export function createFakeAuthorRuntime(): AuthorRuntime {
+  const { articles, taxonomy } = createFakeAuthorRepositories()
+  const guard = createMutationGuard(() => ({
+    kind: "authenticated", session: { accessToken: "test-token", tokenType: "Bearer", expiresAt: "2099-01-01T00:00:00Z" },
+  }))
+  return { articles, taxonomy, guard }
+}
 
 /** 创建仅供测试注入的内存作者仓储。 */
 export function createFakeAuthorRepositories(): { readonly articles: AuthorArticleRepository; readonly taxonomy: AuthorTaxonomyRepository; readonly calls: FakeAuthorCalls } {
@@ -17,6 +29,7 @@ export function createFakeAuthorRepositories(): { readonly articles: AuthorArtic
   let detail: ArticleDetail = { id: 42, title: "受保护的富文本写作", slug: "guarded-authoring", digest: "Fake 编辑示例", markdown: "## 编辑模式\n\n这是一篇通过 T3 Markdown 模型载入的文章。", articleTypeId: 1, articleType: { id: 1, name: "工程笔记", imageUrl: null }, tagIds: [1], status: 1, support: 0, comment: 0, visited: 0, version: 1, createdAt: "2026-07-12T00:00:00Z", updatedAt: null }
   const articles: AuthorArticleRepository = {
     async detail() { return detail },
+    async list() { return { items: [detail], pageIndex: 0, pageSize: 100, totalItems: 1, totalPages: 1 } },
     async create(request: ArticleCreateRequest) {
       calls.articleWrites += 1
       detail = { ...detail, id: nextArticleId, title: request.title, slug: request.slug, digest: request.digest, markdown: request.markdown, articleTypeId: request.articleTypeId, tagIds: [...request.tagIds], status: request.status, version: 1 }
@@ -35,6 +48,16 @@ export function createFakeAuthorRepositories(): { readonly articles: AuthorArtic
     async deleteImage() { calls.imageDeletes += 1; return true },
   }
   const taxonomy: AuthorTaxonomyRepository = {
+    async articleType(id) {
+      const entry = articleTypes.find(item => item.id === id)
+      if (!entry) throw new Error("分类不存在")
+      return entry
+    },
+    async tag(id) {
+      const entry = tags.find(item => item.id === id)
+      if (!entry) throw new Error("标签不存在")
+      return entry
+    },
     async listArticleTypes() { return articleTypes }, async listTags() { return tags },
     /** 创建并返回可供后续并发删除使用的版本化 Fake 分类。 */
     async createArticleType(request: ArticleTypeCreate) {

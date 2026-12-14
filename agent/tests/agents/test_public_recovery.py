@@ -27,13 +27,9 @@ from scyg_agent.agents import (
     input_payload,
 )
 from scyg_agent.agents.context import AgentRequestContext
-from scyg_agent.agents.production import (
-    AgentRunnerConfig,
-    LangChainAgentRunner,
-    PublicAgentState,
-    RecipeGraph,
-    SDKAgentGraph,
-)
+from scyg_agent.agents.graph_types import RecipeGraph, SDKAgentGraph
+from scyg_agent.agents.model_policy import PublicAgentState
+from scyg_agent.agents.production import AgentRunnerConfig, LangChainAgentRunner
 from scyg_agent.agents.recipes import default_recipe_registry
 from scyg_agent.agents.runner import AgentFailed, AgentSucceeded
 from scyg_agent.agents.tool_gateway import BlogReadGateway

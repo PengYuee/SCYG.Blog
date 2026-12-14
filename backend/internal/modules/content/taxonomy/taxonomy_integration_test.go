@@ -198,6 +198,7 @@ func Test_TaxonomyService_Postgres_publicQueriesCountOnlyPublishedArticles(t *te
 		{id: 103, articleTypeID: guides.ID, status: 2},
 		{id: 104, articleTypeID: hidden.ID, status: 1},
 		{id: 105, articleTypeID: hidden.ID, status: 2, deleted: true},
+		{id: 106, articleTypeID: news.ID, status: 3},
 	}
 	for _, value := range articles {
 		var deletedAt *time.Time
@@ -208,7 +209,7 @@ func Test_TaxonomyService_Postgres_publicQueriesCountOnlyPublishedArticles(t *te
 			t.Fatal(err)
 		}
 	}
-	for _, relation := range [][2]int64{{101, goTag.ID}, {102, goTag.ID}, {103, goTag.ID}, {104, draftTag.ID}, {105, draftTag.ID}} {
+	for _, relation := range [][2]int64{{101, goTag.ID}, {102, goTag.ID}, {103, goTag.ID}, {104, draftTag.ID}, {105, draftTag.ID}, {106, goTag.ID}} {
 		if err := fixture.db.GORM().Exec(`INSERT INTO article_tags (article_id, tag_id) VALUES (?, ?)`, relation[0], relation[1]).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -225,6 +226,10 @@ func Test_TaxonomyService_Postgres_publicQueriesCountOnlyPublishedArticles(t *te
 	detail, err := fixture.service.GetPublicArticleType(ctx, GetPublicArticleType{ID: news.ID})
 	if err != nil || detail.ArticleCount != 2 {
 		t.Fatalf("public article type detail=%#v err=%v", detail, err)
+	}
+	tagDetail, err := fixture.service.GetPublicTag(ctx, GetPublicTag{ID: goTag.ID})
+	if err != nil || tagDetail.ID != goTag.ID || tagDetail.ArticleCount != 3 {
+		t.Fatalf("public tag detail=%#v err=%v", tagDetail, err)
 	}
 	if _, err := fixture.service.GetPublicArticleType(ctx, GetPublicArticleType{ID: hidden.ID}); err == nil {
 		t.Fatal("article type without published articles was publicly visible")

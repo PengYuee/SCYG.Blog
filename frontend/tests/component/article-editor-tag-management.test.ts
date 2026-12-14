@@ -4,7 +4,8 @@ import { createMemoryHistory, createRouter } from "vue-router"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import ArticleSettings from "@/components/editor/ArticleSettings.vue"
 import { HttpRequestError } from "@/request/http-error"
-import { createFakeAuthorRuntime, type AuthorRuntime } from "@/services/author-runtime"
+import type { AuthorRuntime } from "@/services/author-runtime"
+import { createFakeAuthorRuntime } from "../fixtures/fake-author"
 import type { AuthorTag } from "@/services/author-contracts"
 import ArticleEditorView from "@/views/author/ArticleEditorView.vue"
 
@@ -66,6 +67,43 @@ async function enterTagName(wrapper: VueWrapper, name: string): Promise<void> {
 }
 
 describe("ArticleEditorView 标签管理", () => {
+  it("选中标签的冲突读取失败后可以取消选择，解除保存限制，但不允许再次写字典", async () => {
+    const runtime = createFakeAuthorRuntime()
+    const saving = Promise.withResolvers<never>()
+    vi.spyOn(runtime.articles, "create").mockReturnValueOnce(saving.promise)
+    vi.spyOn(runtime.taxonomy, "listTags")
+      .mockResolvedValueOnce([{ id: 1, name: "Vue", version: 1 }])
+      .mockRejectedValueOnce(new Error("标签读取失败"))
+    vi.spyOn(runtime.taxonomy, "deleteTag").mockRejectedValueOnce(new HttpRequestError("过期", 412, "STALE", null))
+    const wrapper = await mountEditor(runtime)
+    try {
+      await flushPromises()
+      wrapper.getComponent(ArticleSettings).vm.$emit("update:articleTypeId", 1)
+      tagCheckbox(wrapper, "Vue").click()
+      await flushPromises()
+      await wrapper.get("button[aria-label='删除标签“Vue”']").trigger("click")
+      await flushPromises()
+      const save = wrapper.get('[data-testid="save-article"]')
+      expect(save.attributes("disabled")).toBeDefined()
+      expect(wrapper.get("[role='combobox']").attributes("disabled")).toBeUndefined()
+      expect(wrapper.get("button[aria-label='删除标签“Vue”']").attributes("disabled")).toBeDefined()
+      tagCheckbox(wrapper, "Vue").click()
+      await flushPromises()
+      expect(save.attributes("disabled")).toBeUndefined()
+      const alert = wrapper.get('[data-testid="taxonomy-read-error"]')
+      expect(alert.text()).toContain("标签“Vue”")
+      expect(alert.text()).toContain("#1")
+      const retry = alert.get("button")
+      await save.trigger("click")
+      await flushPromises()
+      expect(retry.attributes("disabled")).toBeDefined()
+      saving.reject(new HttpRequestError("标题重复", 409, "CONFLICT", null))
+      await flushPromises()
+      expect(retry.attributes("disabled")).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+    }
+  })
   it("裁剪名称、刷新标签并默认选中新资源", async () => {
     // Given: 创建返回新标签，刷新也返回该资源。
     const base = createFakeAuthorRuntime()
@@ -85,6 +123,8 @@ describe("ArticleEditorView 标签管理", () => {
     expect(createTag).toHaveBeenCalledWith("架构")
     expect(listTags).toHaveBeenCalledTimes(2)
     expect(tagCheckbox(wrapper, created.name).checked).toBe(true)
+    await wrapper.get("button[aria-label='新增标签']").trigger("click")
+    await flushPromises()
     expect(tagNameInput().value).toBe("")
     wrapper.unmount()
   })

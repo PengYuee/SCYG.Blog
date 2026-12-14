@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Protocol
 
-from .cancellation import CancellationQueued, CancellationRequested, CancellationTerminal
+from .cancellation import CancellationRequested
 from .errors import InvalidTimestampError
 from .models import (
     ContentScope,
@@ -32,9 +32,7 @@ from .repository_values import (
 )
 
 __all__ = (
-    "CancellationQueued",
     "CancellationRequested",
-    "CancellationTerminal",
     "InvalidRepositoryInputError",
     "LeaseToken",
     "RunLease",
@@ -108,21 +106,6 @@ class LeaseGuard:
             validate_utc_timestamp(self.now, "now")
         except InvalidTimestampError:
             _reject("now", "must be aware UTC")
-
-
-@dataclass(frozen=True, slots=True)
-class CancellationRequest:
-    """持久化一个幂等且不撤销租约的取消请求."""
-
-    run_id: RunId
-    requested_at: datetime
-
-    def __post_init__(self) -> None:
-        """要求取消时间为 UTC."""
-        try:
-            validate_utc_timestamp(self.requested_at, "requested_at")
-        except InvalidTimestampError:
-            _reject("requested_at", "must be aware UTC")
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,13 +256,6 @@ type CreateResult = Created | DuplicateOperation | CreateConflict | DataIntegrit
 type GetResult = Run | NotFound | DataIntegrityError
 type RenewResult = Renewed | CancellationRequested | LeaseLost
 type ReleaseResult = RetryScheduled | LeaseLost
-type CancellationResult = (
-    CancellationRequested
-    | CancellationQueued
-    | CancellationTerminal
-    | NotFound
-    | DataIntegrityError
-)
 type CompleteResult = Completed | RetryScheduled | TerminalFailure | LeaseLost | RevisionConflict
 
 
@@ -296,10 +272,6 @@ class RunRepository(Protocol):
 
     async def claim(self, request: ClaimRequest) -> tuple[RunLease, ...]:
         """Claim up to the requested free capacity without waiting on locked rows."""
-        ...  # pragma: no cover - protocol declaration.
-
-    async def request_cancellation(self, request: CancellationRequest) -> CancellationResult:
-        """记录取消意图而不清除当前租约."""
         ...  # pragma: no cover - protocol declaration.
 
     async def renew(self, request: RenewRequest) -> RenewResult:

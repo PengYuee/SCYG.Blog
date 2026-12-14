@@ -11,7 +11,7 @@ import (
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/persistence"
 )
 
-func (repo *repository) nextTagID(ctx context.Context) (int64, error) {
+func (repo *Repository) nextTagID(ctx context.Context) (int64, error) {
 	var value int64
 	if err := repo.db.WithContext(ctx).Raw(`SELECT nextval(pg_get_serial_sequence('tags', 'id'))`).Scan(&value).Error; err != nil {
 		return 0, translateDatabase(err)
@@ -19,7 +19,7 @@ func (repo *repository) nextTagID(ctx context.Context) (int64, error) {
 	return value, nil
 }
 
-func (repo *repository) findTag(ctx context.Context, id int64, lock bool) (tagEntity, error) {
+func (repo *Repository) findTag(ctx context.Context, id int64, lock bool) (tagEntity, error) {
 	var row tagModel
 	query := repo.db.WithContext(ctx).Where("id = ? AND is_deleted = false", id)
 	if lock {
@@ -35,7 +35,7 @@ func (repo *repository) findTag(ctx context.Context, id int64, lock bool) (tagEn
 	return entityFromTag(row)
 }
 
-func (repo *repository) createTag(ctx context.Context, entity tagEntity) error {
+func (repo *Repository) createTag(ctx context.Context, entity tagEntity) error {
 	if entity.Version == 0 || entity.Version > math.MaxInt64 {
 		return invalid("tag")
 	}
@@ -43,7 +43,7 @@ func (repo *repository) createTag(ctx context.Context, entity tagEntity) error {
 	return translateDatabase(repo.db.WithContext(ctx).Select("id", "name", "version", "created_at", "updated_at", "deleted_at", "is_deleted").Create(&row).Error)
 }
 
-func (repo *repository) updateTag(ctx context.Context, entity tagEntity, expected uint64) error {
+func (repo *Repository) updateTag(ctx context.Context, entity tagEntity, expected uint64) error {
 	if !entity.DeletedAt.IsZero() {
 		var count int64
 		if err := repo.db.WithContext(ctx).Model(&tagArticleModel{}).Joins("JOIN articles ON articles.id = article_tags.article_id").Where("article_tags.tag_id = ? AND articles.is_deleted = false", entity.ID).Count(&count).Error; err != nil {

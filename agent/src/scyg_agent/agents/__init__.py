@@ -19,7 +19,6 @@ from .contracts import (
     ChatResponse,
     FailureKind,
     InteractionRequest,
-    InvalidCapabilityInputError,
     InvalidCapabilityOutputError,
     PolishInput,
     PolishResponse,
@@ -35,9 +34,6 @@ from .contracts import (
     input_payload,
     output_digest,
     output_payload,
-    recipe_for_capability,
-    validate_capability_input,
-    validate_capability_output,
     validate_interaction_response,
 )
 from .input import AgentInputSnapshot, InvalidAgentInputError, decode_agent_input
@@ -53,7 +49,6 @@ from .runner import (
     AgentRunOutcome,
     AgentSucceeded,
     AgentWaitingForApproval,
-    validated_agent_success,
 )
 
 __all__ = [
@@ -83,7 +78,6 @@ __all__ = [
     "FailureKind",
     "InteractionRequest",
     "InvalidAgentInputError",
-    "InvalidCapabilityInputError",
     "InvalidCapabilityOutputError",
     "InvalidRecipeRegistryError",
     "PolishInput",
@@ -104,9 +98,5 @@ __all__ = [
     "input_payload",
     "output_digest",
     "output_payload",
-    "recipe_for_capability",
-    "validate_capability_input",
-    "validate_capability_output",
     "validate_interaction_response",
-    "validated_agent_success",
 ]

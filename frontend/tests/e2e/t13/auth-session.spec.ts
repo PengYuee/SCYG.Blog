@@ -153,12 +153,23 @@ test("受保护请求返回 401 后清除会话并在下一次作者导航要求
   await gotoReady(page, "/author/taxonomy", page.getByRole("heading", { name: "作者登录", level: 1 }))
   await submitLogin(page)
   await expect(page.getByRole("heading", { name: "文章分类", level: 2 })).toBeVisible()
+  await expect(page.getByText("Vue 3", { exact: true })).toBeVisible()
+  const tagsPending = Promise.withResolvers<void>()
+  await page.route(`**${tagPath}?*`, async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fallback()
+      return
+    }
+    // 保持新建页的标签读取在途，由应用在同组分类读取失败后取消。
+    tagsPending.resolve()
+  })
   const problem = { type: "/problems/unauthorized", title: "未认证", status: 401, detail: "登录令牌已失效", instance: categoryPath, requestId: "e2e-auth-request", errors: {} } satisfies Problem
   await page.route(`**${categoryPath}?*`, async (route) => {
     if (route.request().method() !== "GET") {
       await route.fallback()
       return
     }
+    await tagsPending.promise
     await route.fulfill({ status: 401, contentType: "application/problem+json", json: problem })
   })
 
@@ -166,11 +177,16 @@ test("受保护请求返回 401 后清除会话并在下一次作者导航要求
   await page.getByRole("link", { name: "新文章", exact: true }).click()
   expect((await rejectedRequest).headers()["authorization"]).toBe(`Bearer ${response.accessToken}`)
   await expect(page.getByRole("heading", { name: "写作台加载失败", level: 2 })).toBeVisible()
+  const canceledTags = /^GET https?:\/\/[^/]+\/api\/v1\/manage\/tags\?pageSize=100&page=1 net::ERR_ABORTED$/
+  await expect.poll(() => health.failedRequests).toEqual([expect.stringMatching(canceledTags)])
   expect(await storedSession(page)).toBeNull()
   await page.getByRole("link", { name: "分类与标签", exact: true }).click()
 
   await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("redirect") === "/author/taxonomy")
   await expect(page.getByLabel("用户名", { exact: true })).toBeVisible()
   expect(await storedSession(page)).toBeNull()
-  expectExpectedHealth(health, { consoleErrors: [/^Failed to load resource: the server responded with a status of 401 \(Unauthorized\)$/] })
+  expectExpectedHealth(health, {
+    consoleErrors: [/^Failed to load resource: the server responded with a status of 401 \(Unauthorized\)$/],
+    failedRequests: [canceledTags],
+  })
 })

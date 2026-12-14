@@ -78,11 +78,15 @@ func integrationRouter(t *testing.T, db *database.Database, store *blobstorage.F
 	if err != nil {
 		t.Fatal(err)
 	}
-	articleResponses, err := application.NewArticleResponses(db.GORM(), articleService, taxonomyService, articleImages)
+	articleQueries, err := application.NewArticleQueries(db.GORM(), articleService, taxonomyService)
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler, err := restcontent.NewHandler(articleResponses, articleResponses, articleService, taxonomyService, imageService, policy)
+	articleCommands, err := application.NewArticleCommands(db.GORM(), articleService, taxonomyService, articleImages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := restcontent.NewHandler(articleQueries, articleCommands, articleService, taxonomyService, imageService, policy)
 	if err != nil {
 		t.Fatal(err)
 	}

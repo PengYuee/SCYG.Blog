@@ -5,6 +5,17 @@ import { parseRetryAfter, HttpRequestError } from "@/request/http-error"
 import type { Problem } from "@/request/generated"
 afterEach(() => { configureRequestAuth("author", () => undefined, () => undefined); configureRequestAuth("anonymous", () => undefined, () => undefined) })
 describe("AI streaming boundary", () => {
+  it("confirms a valid idle subscription without emitting heartbeat events", async () => {
+    const ready = vi.fn()
+    const emit = vi.fn()
+    const subscribe = (type: string) => streamSse("https://blog.test", "/api/v1/runs/run-safe/events", "author", new AbortController().signal, undefined, emit,
+      async () => new Response(": heartbeat\n\n", { headers: { "Content-Type": type } }), ready)
+    await expect(subscribe("application/json")).rejects.toMatchObject({ code: "INVALID_STREAM" })
+    expect(ready).not.toHaveBeenCalled()
+    await subscribe("text/event-stream")
+    expect(ready).toHaveBeenCalledOnce()
+    expect(emit).not.toHaveBeenCalled()
+  })
   it("handles CR split across chunks, multiline data and discards unfinished frames", () => {
     const frames: SseFrame[] = []
     const parser = new SseParser((frame) => frames.push(frame))

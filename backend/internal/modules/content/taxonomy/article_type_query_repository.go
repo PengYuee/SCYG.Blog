@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"gorm.io/gorm/clause"
 )
 
 type articleTypeProjectionRow struct {
@@ -16,7 +18,7 @@ type articleTypeProjectionRow struct {
 	UpdatedAt *time.Time `gorm:"column:updated_at"`
 }
 
-func (repo *repository) listArticleTypes(ctx context.Context, name string, page, size int, sortKey string) ([]articleTypeEntity, int64, error) {
+func (repo *Repository) listArticleTypes(ctx context.Context, name string, page, size int, sortKey string) ([]ArticleTypeResult, int64, error) {
 	order, err := taxonomyOrder(sortKey)
 	if err != nil {
 		return nil, 0, err
@@ -34,13 +36,45 @@ func (repo *repository) listArticleTypes(ctx context.Context, name string, page,
 	if err := query.Select(columns).Order(order).Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
 		return nil, 0, translateDatabase(err)
 	}
-	result := make([]articleTypeEntity, 0, len(rows))
-	for _, row := range rows {
-		entity, err := entityFromArticleTypeProjection(row)
+	items := make([]ArticleTypeResult, len(rows))
+	for i, row := range rows {
+		items[i], err = articleTypeResultFromProjection(row)
 		if err != nil {
 			return nil, 0, err
 		}
-		result = append(result, entity)
 	}
-	return result, total, nil
+	return items, total, nil
+}
+
+type articleTypeSummaryRow struct {
+	ID    int64   `gorm:"column:id"`
+	Name  string  `gorm:"column:name"`
+	Image *string `gorm:"column:image"`
+}
+
+func (repo *Repository) articleTypeSummaries(ctx context.Context, ids []int64, lock bool) ([]ArticleTypeSummary, error) {
+	var rows []articleTypeSummaryRow
+	query := repo.db.WithContext(ctx).Table("article_types").Select("id, name, image").Where("id IN ? AND is_deleted = false", ids).Order("id")
+	if lock {
+		query = query.Clauses(clause.Locking{Strength: "SHARE"})
+	}
+	if err := query.Scan(&rows).Error; err != nil {
+		return nil, translateDatabase(err)
+	}
+	if len(rows) != len(ids) {
+		return nil, notFound("article_type")
+	}
+	items := make([]ArticleTypeSummary, len(rows))
+	for index, row := range rows {
+		name, err := parseName(row.Name)
+		if err != nil {
+			return nil, ErrInvalidData
+		}
+		image, err := parseImage(row.Image)
+		if err != nil {
+			return nil, ErrInvalidData
+		}
+		items[index] = ArticleTypeSummary{ID: row.ID, Name: name, Image: image}
+	}
+	return items, nil
 }

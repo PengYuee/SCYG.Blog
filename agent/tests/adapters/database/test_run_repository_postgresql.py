@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 from scyg_agent.adapters.database.run_repository import PostgreSQLRunRepository
+from scyg_agent.application.run_cancellation import cancel_in_session
 from scyg_agent.domain.runs import (
     ContentScope,
     ExecutionOwnerId,
@@ -23,10 +24,8 @@ from scyg_agent.domain.runs import (
     TaskType,
     UserId,
 )
-from scyg_agent.domain.runs.cancellation import CancellationQueued, CancellationRequested
 from scyg_agent.domain.runs.input import RunInput
 from scyg_agent.domain.runs.repository import (
-    CancellationRequest,
     ClaimRequest,
     Completed,
     CompletionRequest,
@@ -95,7 +94,7 @@ async def test_concurrent_claimers_receive_disjoint_capacity_bounded_sets(
 
 
 @pytest.mark.anyio
-async def test_mixed_runtime_claims_and_cancellation_visibility(
+async def test_mixed_runtime_claims_and_cancellation_revokes_lease(
     repository_environment: tuple[PostgreSQLRunRepository, AsyncEngine],
 ) -> None:
     # Given: SIMPLE 与 DEEP 混合队列以及两个独立容量查询。
@@ -116,7 +115,7 @@ async def test_mixed_runtime_claims_and_cancellation_visibility(
             _claim_kind_into, deep_repository, RuntimeKind.DEEP, "worker_deep00000", claims
         )
 
-    # Then: 两组 Run 完全分离, 且租约内可观察后续取消请求。
+    # Then: 两组 Run 完全分离, 且取消会直接撤销活动租约。
     assert {lease.run_id for lease in claims[0]}.isdisjoint({lease.run_id for lease in claims[1]})
     assert all(len(group) == 3 for group in claims)
     lease = next(
@@ -125,52 +124,57 @@ async def test_mixed_runtime_claims_and_cancellation_visibility(
         for lease in group
         if lease.owner == ExecutionOwnerId("worker_simple000")
     )
-    first = await repository.request_cancellation(CancellationRequest(lease.run_id, NOW))
-    second = await repository.request_cancellation(CancellationRequest(lease.run_id, NOW))
-    assert isinstance(first, CancellationRequested)
-    assert isinstance(second, CancellationRequested)
-    assert first.lease is not None
-    assert first.lease.token == lease.token
-    assert second.replayed
+    async with sessions.begin() as session:
+        await cancel_in_session(
+            session, "user-t10", str(lease.run_id), ContentScope.AUTHOR, "agent_events"
+        )
     renewal = await repository.renew(
         RenewRequest(
             LeaseGuard(lease.run_id, lease.owner, lease.token, lease.revision, NOW),
             timedelta(minutes=1),
         )
     )
-    assert isinstance(renewal, CancellationRequested)
+    assert isinstance(renewal, LeaseLost)
+    current = await repository.get(lease.run_id)
+    assert isinstance(current, Run)
+    assert current.status is RunStatus.CANCELLED
+    assert current.execution_owner is None
+    assert current.revision == lease.revision + 1
 
 
 @pytest.mark.anyio
-async def test_cancellation_before_claim_is_carried_by_new_lease(
+async def test_cancellation_before_claim_prevents_new_lease(
     repository_environment: tuple[PostgreSQLRunRepository, AsyncEngine],
 ) -> None:
     # Given: 一个尚未领取的 Run 已被幂等请求取消。
-    repository, _ = repository_environment
+    repository, engine = repository_environment
     await _seed(repository, 1)
     run_id = RunId("run_00000000")
-    requested = await repository.request_cancellation(CancellationRequest(run_id, NOW))
-    replayed = await repository.request_cancellation(CancellationRequest(run_id, NOW))
-    assert isinstance(requested, CancellationQueued)
-    assert isinstance(replayed, CancellationQueued)
-    assert replayed.replayed
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    for _ in range(2):
+        async with sessions.begin() as session:
+            await cancel_in_session(
+                session, "user-t10", str(run_id), ContentScope.AUTHOR, "agent_events"
+            )
 
     # When: worker 按正确运行时领取该 Run。
-    lease = (
-        await repository.claim(
-            ClaimRequest(
-                1,
-                ExecutionOwnerId("worker_cancel000"),
-                RuntimeKind.SIMPLE,
-                NOW,
-                LEASE_DURATION,
-                content_scope=ContentScope.AUTHOR,
-            )
+    leases = await repository.claim(
+        ClaimRequest(
+            1,
+            ExecutionOwnerId("worker_cancel000"),
+            RuntimeKind.SIMPLE,
+            NOW,
+            LEASE_DURATION,
+            content_scope=ContentScope.AUTHOR,
         )
-    )[0]
+    )
 
-    # Then: 取消意图随围栏返回且未清除新租约。
-    assert lease.cancellation_requested_at == NOW
+    # Then: 取消后不再进入认领队列, 重复取消不增加版本。
+    assert not leases
+    current = await repository.get(run_id)
+    assert isinstance(current, Run)
+    assert current.status is RunStatus.CANCELLED
+    assert current.revision == 2
 
 
 @pytest.mark.anyio

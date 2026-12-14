@@ -9,6 +9,25 @@ import type { HttpTransport } from "@/request/transport"
 const articleType = { id: 2, name: "Tech", image: "/images/tech.png" }
 const article = { id: 7, title: "T", slug: "typed", digest: "D", content: "M", articleTypeId: 2, articleType, tagIds: [3], status: 2, support: 0, comment: 0, visited: 0, version: 1, createdAt: "2026-07-11T00:00:00Z", updatedAt: null }
 const page = { number: 1, size: 20, totalItems: 1, totalPages: 1 }
+
+it("管理接口创建与列表读取均接受 60 个 Unicode 码点的名称", async () => {
+  const transport = client()
+  const name = "𠮷".repeat(60)
+  const tag = { ...managedTag, name }
+  const category = { ...managedType, name }
+  vi.mocked(transport.post).mockResolvedValueOnce({ data: tag }).mockResolvedValueOnce({ data: category })
+  vi.mocked(transport.get)
+    .mockResolvedValueOnce({ data: { items: [tag], page } })
+    .mockResolvedValueOnce({ data: { items: [category], page } })
+    .mockResolvedValueOnce({ data: { items: [{ ...tag, name: name + "字" }], page } })
+  const tags = createTagApi(transport)
+  const categories = createArticleTypeApi(transport, "https://api.test")
+  expect((await tags.create(name)).name).toBe(name)
+  expect((await categories.create({ name, menu: 1, image: null })).name).toBe(name)
+  expect((await tags.list())[0]?.name).toBe(name)
+  expect((await categories.list())[0]?.name).toBe(name)
+  await expect(tags.list()).rejects.toThrow()
+})
 const managedType = { id: 4, name: "Tech", image: "/images/tech.png", menu: 3, version: 7, createdAt: "2026-07-11T00:00:00Z", updatedAt: null }
 const managedTag = { id: 5, name: "Vue", version: 3, createdAt: "2026-07-11T00:00:00Z", updatedAt: null }
 
@@ -17,6 +36,22 @@ const publicTag = { id: 5, name: "Vue", articleCount: 3 }
 
 
 function client(): HttpTransport { return { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }
+
+it.each(["tag", "articleType"])("离开页面后 %s 不再请求第二页", async kind => {
+  const transport = client()
+  const first = Promise.withResolvers<{ data: unknown }>()
+  vi.mocked(transport.get).mockReturnValueOnce(first.promise)
+  const api = kind === "tag" ? createTagApi(transport) : createArticleTypeApi(transport, "https://api.test")
+  const controller = new AbortController()
+  const loading = api.list(undefined, controller.signal)
+  controller.abort()
+  first.resolve({ data: {
+    items: [kind === "tag" ? managedTag : managedType],
+    page: { number: 1, size: 100, totalItems: 101, totalPages: 2 },
+  } })
+  await expect(loading).rejects.toMatchObject({ name: "AbortError" })
+  expect(transport.get).toHaveBeenCalledTimes(1)
+})
 
 describe("current v1 API contract mappings", () => {
   it("posts trimmed credentials and parses a Bearer session", async () => {
@@ -63,7 +98,7 @@ describe("current v1 API contract mappings", () => {
     const detail = await api.manageDetail(7)
     expect(transport.get).toHaveBeenNthCalledWith(1, "/api/v1/manage/articles", { authPolicy: "author", params: { page: 2, pageSize: 20, sort: "-createdAt", articleTypeId: 2, tagId: 3, q: "typed" } })
     expect(transport.get).toHaveBeenNthCalledWith(2, "/api/v1/manage/articles/7", { authPolicy: "author" })
-    expect(list.items[0].markdown).toBe("M")
+    expect(list.items[0]?.markdown).toBe("M")
     expect(detail.id).toBe(7)
   })
 

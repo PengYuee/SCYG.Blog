@@ -1,26 +1,22 @@
-"""No-endpoint tests for persisted cancellation repository paths."""
+"""No-endpoint tests for immediate control cancellation and lease renewal."""
 
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from scyg_agent.adapters.database.journal_records import EventRecord
 from scyg_agent.adapters.database.run_records import RunRecord
 from scyg_agent.adapters.database.run_repository import PostgreSQLRunRepository
+from scyg_agent.application import run_cancellation
+from scyg_agent.application.control import ControlError
 from scyg_agent.domain.runs import ContentScope, ExecutionOwnerId, RunId, RunStatus
-from scyg_agent.domain.runs.cancellation import (
-    CancellationQueued,
-    CancellationRequested,
-    CancellationTerminal,
-)
+from scyg_agent.domain.runs.cancellation import CancellationRequested
 from scyg_agent.domain.runs.repository import (
-    CancellationRequest,
-    DataIntegrityError,
     LeaseGuard,
     LeaseLost,
     LeaseToken,
-    NotFound,
     RenewRequest,
 )
 from tests.adapters.database.scripted_session_support import FakeResult, ScriptedSession, session
@@ -65,64 +61,61 @@ def _repository() -> PostgreSQLRunRepository:
 
 
 @pytest.mark.anyio
-async def test_cancellation_maps_missing_and_corrupt_rows(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [
+        (None, "NOT_FOUND"),
+        (RunStatus.SUCCEEDED, "FAILED_PRECONDITION"),
+        (RunStatus.FAILED, "FAILED_PRECONDITION"),
+    ],
+)
+async def test_cancellation_rejects_missing_or_completed_run(
+    monkeypatch: pytest.MonkeyPatch, status: RunStatus | None, code: str
 ) -> None:
-    repository = _repository()
-    missing = await repository.request_cancellation_in_session(
-        session(monkeypatch, ScriptedSession([FakeResult(None)])),
-        CancellationRequest(RUN_ID, NOW),
-    )
-    corrupt = _row(RunStatus.PENDING)
-    corrupt.status = "future"
-    invalid = await repository.request_cancellation_in_session(
-        session(monkeypatch, ScriptedSession([FakeResult(corrupt)])),
-        CancellationRequest(RUN_ID, NOW),
-    )
-
-    assert isinstance(missing, NotFound)
-    assert isinstance(invalid, DataIntegrityError)
+    script = ScriptedSession([FakeResult(_row(status) if status is not None else None)])
+    with pytest.raises(ControlError) as failure:
+        await run_cancellation.cancel_in_session(
+            session(monkeypatch, script),
+            "user-cancel",
+            str(RUN_ID),
+            ContentScope.AUTHOR,
+            "agent_events",
+        )
+    assert failure.value.code == code
+    assert not script.added
 
 
 @pytest.mark.anyio
-async def test_queued_cancellation_is_idempotent(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("status", [RunStatus.PENDING, RunStatus.RUNNING])
+async def test_cancellation_revokes_admission_and_journals_once(
+    monkeypatch: pytest.MonkeyPatch, status: RunStatus
 ) -> None:
-    repository = _repository()
-    row = _row(RunStatus.PENDING)
-    first = await repository.request_cancellation_in_session(
-        session(monkeypatch, ScriptedSession([FakeResult(row)])),
-        CancellationRequest(RUN_ID, NOW),
+    row = _row(status)
+    expected_revision = row.revision + 1
+    script = ScriptedSession(
+        [FakeResult(row), FakeResult(), FakeResult(3), FakeResult(), FakeResult(row)]
     )
-    second = await repository.request_cancellation_in_session(
-        session(monkeypatch, ScriptedSession([FakeResult(row)])),
-        CancellationRequest(RUN_ID, NOW),
-    )
+    value = session(monkeypatch, script)
 
-    assert isinstance(first, CancellationQueued)
-    assert isinstance(second, CancellationQueued)
-    assert not first.replayed
-    assert second.replayed
+    async def fixed_clock(_session: AsyncSession) -> datetime:
+        return NOW
 
+    monkeypatch.setattr(run_cancellation, "database_now", fixed_clock)
+    for _ in range(2):
+        await run_cancellation.cancel_in_session(
+            value, "user-cancel", str(RUN_ID), ContentScope.AUTHOR, "agent_events"
+        )
 
-@pytest.mark.anyio
-async def test_leased_and_terminal_cancellation_are_distinct(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    repository = _repository()
-    running = await repository.request_cancellation_in_session(
-        session(monkeypatch, ScriptedSession([FakeResult(_row(RunStatus.RUNNING))])),
-        CancellationRequest(RUN_ID, NOW),
-    )
-    terminal = await repository.request_cancellation_in_session(
-        session(monkeypatch, ScriptedSession([FakeResult(_row(RunStatus.SUCCEEDED))])),
-        CancellationRequest(RUN_ID, NOW),
-    )
-
-    assert isinstance(running, CancellationRequested)
-    assert running.lease is not None
-    assert running.lease.token == TOKEN
-    assert isinstance(terminal, CancellationTerminal)
+    assert row.status == RunStatus.CANCELLED.value
+    assert row.revision == expected_revision
+    assert row.lease_owner is row.lease_token is row.lease_expires_at is row.next_attempt_at is None
+    assert row.updated_at == row.terminal_at == row.cancellation_requested_at == NOW
+    events = [record for record in script.added if isinstance(record, EventRecord)]
+    assert [(event.seq, event.kind, event.revision) for event in events] == [
+        (4, "status_changed", expected_revision),
+        (5, "run_cancelled", expected_revision),
+    ]
+    assert not script.results
 
 
 @pytest.mark.anyio

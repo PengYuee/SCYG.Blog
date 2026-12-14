@@ -165,13 +165,19 @@ def test_setup_reads_password_and_delegates_settings(
     assert capsys.readouterr().out == "SCYG Agent database setup complete\n"
 
 
-def test_setup_forwards_explicit_admin_url(configured_environment: None) -> None:
+def test_setup_forwards_explicit_admin_url(
+    configured_environment: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert configured_environment is None
-    observed: str | None = None
+    observed: list[str | None] = []
+    events: list[str] = []
+    monkeypatch.setattr(
+        "scyg_agent.__main__.configure_event_loop_policy", lambda: events.append("policy")
+    )
 
     def setup_runner(_settings: ApplicationSettings, _password: str, admin_url: str | None) -> None:
-        nonlocal observed
-        observed = admin_url
+        events.append("setup")
+        observed.append(admin_url)
 
     admin_url = "postgresql://postgres@db.example:5433/postgres"
     assert (
@@ -182,7 +188,8 @@ def test_setup_forwards_explicit_admin_url(configured_environment: None) -> None
         )
         == 0
     )
-    assert observed == admin_url
+    assert observed == [admin_url]
+    assert events == ["policy", "setup"]
 
 
 def test_setup_hides_database_failure_and_password(

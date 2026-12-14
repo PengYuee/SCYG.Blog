@@ -26,6 +26,7 @@ const article = (id: number, articleTypeId: number, visited = id): ArticleDetail
   digest: `第 ${id} 篇文章摘要`,
   markdown: "正文",
   articleTypeId,
+  articleType: { id: articleTypeId, name: "前端", imageUrl: null },
   tagIds: [1],
   status: 1,
   support: id,
@@ -321,7 +322,7 @@ describe("T8 desktop homepage discovery", () => {
     const { wrapper, router } = await mountHome({ list }, { listArticleTypes: async () => categories, listTags: async () => tags })
     await router.push("/?q=Go&articleTypeId=2&tagId=1")
     await flushPromises()
-    const cancel = wrapper.get('#category-filter-options .filter-clear')
+    const cancel = wrapper.get<HTMLElement>('#category-filter-options .filter-clear')
     cancel.element.focus()
 
     // When: 取消分类。
@@ -460,7 +461,7 @@ describe("T8 desktop homepage discovery", () => {
 
     // Then: 字典恢复不隐式重试文章流，随后文章流可独立恢复且页面从未空白。
     expect(wrapper.find("[data-testid='taxonomy-error']").exists()).toBe(false)
-    expect(wrapper.get("[data-testid='feed-error']").exists()).toBe(true)
+    expect(wrapper.find("[data-testid='feed-error']").exists()).toBe(true)
     expect(feedCalls).toBe(1)
     await wrapper.get("[data-testid='feed-retry']").trigger("click")
     await flushPromises()

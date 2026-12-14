@@ -7,21 +7,46 @@ from scyg_agent.agents import (
     AgentSucceeded,
     ArticleDraft,
     Capability,
+    ChatInput,
     ChatResponse,
+    InvalidAgentInputError,
     InvalidCapabilityOutputError,
+    decode_agent_input,
+    default_recipe_registry,
+    input_digest,
+    input_payload,
     output_digest,
     output_payload,
-    validate_capability_output,
-    validated_agent_success,
 )
 from scyg_agent.agents.contracts import ArticleEvidence, WritingInput
+from scyg_agent.domain.runs.input import RunInput
+
+
+@pytest.mark.parametrize("quality", [None, "fast"])
+def test_snapshot_cannot_silently_switch_model_tier(quality: str | None) -> None:
+    """排队中的聊天任务不能按与创建时不同的档位执行。"""
+    value = ChatInput(message="hello")
+    snapshot = RunInput(
+        value.message,
+        "",
+        capability="chat",
+        recipe_id="chat-v1",
+        recipe_version="v1",
+        input_schema_version="v1",
+        input_payload=input_payload(value),
+        input_digest=input_digest(value),
+        quality=quality,
+    )
+
+    with pytest.raises(InvalidAgentInputError):
+        _ = decode_agent_input(snapshot, default_recipe_registry())
 
 
 def test_runner_accepts_only_capability_matching_structured_output() -> None:
     """A successful Runner outcome carries the exact capability schema."""
     output = ArticleDraft(title="标题", outline="大纲", markdown="# 正文")
 
-    accepted = validated_agent_success(Capability.WRITE, output)
+    accepted = AgentSucceeded(Capability.WRITE, output)
 
     assert isinstance(accepted, AgentSucceeded)
     assert accepted.output is output
@@ -38,7 +63,7 @@ def test_runner_rejects_cross_capability_output() -> None:
     output = ChatResponse(response="回答")
 
     with pytest.raises(InvalidCapabilityOutputError):
-        _ = validate_capability_output(Capability.SEARCH, output)
+        _ = AgentSucceeded(Capability.SEARCH, output)
 
 
 def test_output_digest_is_canonical_and_content_sensitive() -> None:

@@ -2,15 +2,41 @@
 
 本文面向作者界面、HTTP／内部 RPC 调用方及内容模块维护者，说明如何保存一篇文章、控制公开范围，并在并发修改或结果不明时正确处理。接口字段与状态码全集以 [OpenAPI](../../backend/api/openapi.yaml) 和 [BlogContent Proto](../../contracts/proto/scyg/blog/v1/blog_content_service.proto) 为准。
 
+## 目录
+
+- [完成一次文章保存](#完成一次文章保存)
+  - [保存结果核对](#保存结果核对)
+- [文章是什么，谁能读写](#文章是什么谁能读写)
+- [内容、状态和版本](#内容状态和版本)
+- [保存为什么是一个业务事务](#保存为什么是一个业务事务)
+- [BlogContent 写入的 operation_id 幂等](#blogcontent-写入的-operation_id-幂等)
+- [失败后如何继续](#失败后如何继续)
+- [源码与验证入口](#源码与验证入口)
+
 ## 完成一次文章保存
 
 1. [登录作者会话](authentication.md)，进入 `/author/articles/new`；编辑已有文章使用 `/author/articles/:id/edit`，从管理详情读取文章及当前版本。
-2. 填写标题、链接名、正文，选择一个存在且未删除的分类，可选多个标签。分类和标签的维护见[分类与标签](taxonomy.md)。新建页面会根据标题生成可手改的链接名，根据 Markdown 生成摘要。
-3. 点击“保存文章”。当前作者编辑器新建时固定保存为草稿；编辑时 PATCH 内容，不改变发布状态。保存成功后用服务端资源和版本更新本地快照，新建成功会进入该文章的编辑地址。它不是自动保存，也没有在此页面提供发布／归档动作按钮。
+2. 填写标题、链接名和正文，选择一个有效分类，按需选择标签。若选项已失效，先按[分类与标签](taxonomy.md#字典读取失败时如何保存文章)处理。新建时链接名随标题生成，手动修改过链接名后不再联动。首次保存后沿用此选择；重新打开已有文章时保留原链接名。
+3. 点击“保存文章”。编辑器不自动保存。每次提交都会去除标题首尾空白，并根据正文重新生成摘要，覆盖原摘要。若提取不到摘要（例如正文只有图片），则用标题作为摘要。新建时保存为草稿；编辑时不改变发布状态。保存成功后更新本地版本，保存期间继续输入的修改仍留在草稿中，需另行保存。
 4. 需要公开时，调用独立发布动作；也可以在管理创建 API 中明确选择直接创建为已发布。发布后的内容修订立即修改同一篇公开文章，不生成一份独立的待发布草稿。
-5. 发生版本冲突时，先保留本地草稿，再重新读取并处理差异，不能用旧版本反复覆盖。编辑器保存失败会保留草稿并给出反馈；临时图片的处理遵循[正文图片](article-images.md)。
+5. 已归档的文章只能查看和复制。若核对时发现当前文章已被归档，编辑器会保留本地正文供复制，不再允许提交。临时图片的处理见[正文图片](article-images.md#前端如何收尾)。
 
-作者路径与保存逻辑见 [ArticleEditorView.vue](../../frontend/src/views/author/ArticleEditorView.vue) 的 `initialize`、`save`，草稿转换见 [editor-draft.ts](../../frontend/src/stores/editor-draft.ts) 的 `toCreate`、`toPatch`。前端摘要生成、链接名生成及保存前移除 Markdown data URL 图片是客户端行为，不等于服务端重写正文。
+切换文章或从编辑返回新建时，[ArticleEditorView.vue](../../frontend/src/views/author/ArticleEditorView.vue) 创建独立编辑会话。新建保存成功转入该文章的编辑地址时沿用保存结果。加载与保存见 [ArticleEditorSession.vue](../../frontend/src/components/editor/ArticleEditorSession.vue)，草稿转换见 [use-editor-draft.ts](../../frontend/src/composables/use-editor-draft.ts)。前端摘要生成、链接名生成及保存前移除 Markdown data URL 图片是客户端行为，不等于服务端重写正文。
+
+保存期间不能切换站内页面或退出登录。新建成功后，若未能自动跳转，点击“文章已保存，重新进入编辑地址”即可进入已保存文章，不会再次创建。失败后草稿只保留在当前编辑会话中，刷新、离页或退出前请先复制要保留的内容。
+
+### 保存结果核对
+
+收到 `412` 或[写入结果不明](../services/frontend/architecture.md#状态与能力边界)时，页面暂停保存。点击“读取服务端文章”，对比服务端的标题、链接名、正文、摘要、分类、标签与发布状态。读取和确认本身都不会提交文章。
+
+| 核对结果 | 下一步 |
+| --- | --- |
+| 编辑已有文章 | 按 ID 读取。版本冲突时必须读到比被拒绝版本更新的内容。确认后保留本地草稿，下一次保存才会按所选版本更新文章。已发布文章的修改会直接对读者可见。 |
+| 新建后找到标题和链接名均匹配的文章 | 匹配依据是上次提交的值，不是后来修改的草稿。先核对文章 ID 和内容。确认是本次创建的文章后再采用其版本；若认错，选“不是本次创建的文章，保留为新草稿”，避免覆盖已有文章。 |
+| 未找到匹配项 | 上次请求仍可能在处理。核实未创建后再选“已核对，允许重新创建”，随后手动保存。 |
+| 文章或字典读取失败 | 可继续核对已读回的内容，但不能采用未核实的版本。登录失效时，在另一个标签页登录，再回到原页面重新读取。 |
+
+核对界面见 [SaveRecovery.vue](../../frontend/src/components/editor/SaveRecovery.vue)。
 
 ## 文章是什么，谁能读写
 
@@ -84,11 +110,11 @@ Blog 后端拥有文章、文章标签关联、分类标签、图片元数据及
 HTTP 文章读写由应用层协调，而不是由 handler 分别保存后再拼接：
 
 - 公开／管理文章与其分类摘要在同一个只读、可重复读快照中装配，避免同一响应内的文章和分类来自不同时点。
-- REST 创建、PATCH、发布、归档通过 `ArticleResponses` 开启写事务，调用文章／图片工作流，再在提交前取得必需的分类摘要。找不到有效分类或分类摘要装配失败，会连同文章和本次图片引用变化回滚；不能出现“接口报失败但这次内容已保存”的这一类半成功。
+- REST 创建、PATCH、发布、归档通过 `ArticleCommands` 开启写事务。创建和修改经图片工作流处理正文引用，发布和归档直接调用文章服务。四种操作都在提交前取得分类摘要；找不到有效分类或装配失败时，文章和本次图片引用变化一起回滚。
 - `ArticleImages` 将正文中受管图片的准备检查放在写事务外，将文章和引用替换放在同一数据库事务中；Blob 文件不是数据库事务的一部分。保存失败不会提交本次绑定。图片上传、取消和清理是独立生命周期，见[正文图片](article-images.md)。
 - 软删除走文章自身事务，只标记文章删除，不解除 `article_image_references`，也不会自动把图片变为孤儿。已提交媒体的公开读取不按引用文章是否公开／删除来过滤；文章不再可见不代表图片 URL 失效。本文不把软删除承诺成图片撤回或物理擦除。
 
-事务入口见 [article_responses.go](../../backend/internal/modules/content/application/article_responses.go) 的 `get`、`list`、`write`，绑定入口见 [article_images.go](../../backend/internal/modules/content/application/article_images.go)，删除入口见 [article_service.go](../../backend/internal/modules/content/article/article_service.go) 的 `Delete`。
+读取快照见 [ArticleQueries](../../backend/internal/modules/content/application/article_queries.go)，写入事务见 [ArticleCommands](../../backend/internal/modules/content/application/article_commands.go)，图片绑定见 [ArticleImages](../../backend/internal/modules/content/application/article_images.go)，删除见 [article_service.go](../../backend/internal/modules/content/article/article_service.go) 的 `Delete`。
 
 ## BlogContent 写入的 operation_id 幂等
 
@@ -128,7 +154,7 @@ HTTP 内容错误统一使用 RFC 9457 Problem；页面不应从数据库原始�
 - [article_integration_test.go](../../backend/internal/modules/content/article/article_integration_test.go)：`TestServicePostgresPreservesLifecycleQueriesAndStaleVersion` 覆盖草稿不可公开、发布、修订、旧版本和软删除。
 - [text_value_test.go](../../backend/internal/modules/content/article/text_value_test.go)：`TestArticleMarkdownWhitespaceSurvivesCreationAndRevision`、`TestContentRejectsWhitespaceInvalidUTF8AndOtherControls` 固定正文原样保存与控制字符边界。
 - [article_creation_handler_test.go](../../backend/internal/transport/rest/content/article_creation_handler_test.go)：合法创建状态、创建响应元数据与伪造归档状态拒绝。
-- [article_responses_integration_test.go](../../backend/internal/modules/content/application/article_responses_integration_test.go)：`TestArticleResponsesPostgresPreservesWriteVersionAndCategory`、`TestArticleResponsesPostgresRollsBackWritesWithoutLiveCategory` 覆盖分类响应与四类写入回滚。
+- [article_commands_integration_test.go](../../backend/internal/modules/content/application/article_commands_integration_test.go)：`TestArticleCommandsPostgresPreservesWriteVersionAndCategory`、`TestArticleCommandsPostgresRollsBackWritesWithoutLiveCategory` 覆盖分类响应与四类写入回滚。
 - [article_images_integration_test.go](../../backend/internal/modules/content/application/article_images_integration_test.go)、[operation_preparation_integration_test.go](../../backend/internal/modules/content/application/operation_preparation_integration_test.go)：绑定事务及预备 PATCH 的并发版本栅栏。
 - [article_operations_integration_test.go](../../backend/internal/modules/content/application/article_operations_integration_test.go)：并发同 key、当前投影重放、失败重试、到期和当前访问权限。
-- [t9-article-list.test.ts](../../frontend/tests/component/t9-article-list.test.ts)、[task-9-article-image.spec.ts](../../frontend/tests/e2e/task-9-article-image.spec.ts)：列表筛选／续页及受控浏览器保存图片交互；受控 API 不替代真实后端事务验收。测试命令与环境见[后端开发指南](../services/backend/guides/backend-development.md)和[前端开发指南](../services/frontend/development.md)。
+- [home-pagination.test.ts](../../frontend/tests/component/home-pagination.test.ts)、[task-9-article-image.spec.ts](../../frontend/tests/e2e/task-9-article-image.spec.ts)：列表筛选／续页及受控浏览器保存图片交互；受控 API 不替代真实后端事务验收。测试命令与环境见[后端开发指南](../services/backend/guides/backend-development.md)和[前端开发指南](../services/frontend/development.md)。

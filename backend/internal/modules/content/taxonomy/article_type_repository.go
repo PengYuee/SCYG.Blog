@@ -11,7 +11,7 @@ import (
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/persistence"
 )
 
-func (repo *repository) nextArticleTypeID(ctx context.Context) (int64, error) {
+func (repo *Repository) nextArticleTypeID(ctx context.Context) (int64, error) {
 	var value int64
 	if err := repo.db.WithContext(ctx).Raw(`SELECT nextval(pg_get_serial_sequence('article_types', 'id'))`).Scan(&value).Error; err != nil {
 		return 0, translateDatabase(err)
@@ -19,7 +19,7 @@ func (repo *repository) nextArticleTypeID(ctx context.Context) (int64, error) {
 	return value, nil
 }
 
-func (repo *repository) findArticleType(ctx context.Context, id int64, lock bool) (articleTypeEntity, error) {
+func (repo *Repository) findArticleType(ctx context.Context, id int64, lock bool) (articleTypeEntity, error) {
 	var row articleTypeModel
 	query := repo.db.WithContext(ctx).Where("id = ? AND is_deleted = false", id)
 	if lock {
@@ -35,7 +35,7 @@ func (repo *repository) findArticleType(ctx context.Context, id int64, lock bool
 	return entityFromArticleType(row)
 }
 
-func (repo *repository) createArticleType(ctx context.Context, entity articleTypeEntity) error {
+func (repo *Repository) createArticleType(ctx context.Context, entity articleTypeEntity) error {
 	if entity.Meun < 0 || entity.Meun > math.MaxInt16 || entity.Version == 0 || entity.Version > math.MaxInt64 {
 		return invalid("article_type")
 	}
@@ -43,7 +43,7 @@ func (repo *repository) createArticleType(ctx context.Context, entity articleTyp
 	return translateDatabase(repo.db.WithContext(ctx).Select("id", "name", "image", "meun", "version", "created_at", "updated_at", "deleted_at", "is_deleted").Create(&row).Error)
 }
 
-func (repo *repository) updateArticleType(ctx context.Context, entity articleTypeEntity, expected uint64) error {
+func (repo *Repository) updateArticleType(ctx context.Context, entity articleTypeEntity, expected uint64) error {
 	if !entity.DeletedAt.IsZero() {
 		var count int64
 		if err := repo.db.WithContext(ctx).Model(&articleModel{}).Where("article_type_id = ? AND is_deleted = false", entity.ID).Count(&count).Error; err != nil {

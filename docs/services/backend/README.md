@@ -6,7 +6,7 @@
 
 ## 前置条件
 
-- Go `1.26.8`、Task `v3.49.1`。
+- Go `1.26.12`、Task `v3.49.1`。
 - 静态门禁不要求数据库或 Docker，但首次运行固定版本工具时可能下载工具。
 - 标注“PostgreSQL”的本地命令必须通过 `CONFIG=<运行时 YAML>` 或 `QA_CONFIG=<QA YAML>` 显式提供配置；不会从未指定的本地文件推断配置。
 - 标注“Docker”的命令需要 Docker Engine 与 Compose；会创建并清理容器资源。

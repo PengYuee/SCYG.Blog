@@ -1,4 +1,12 @@
-﻿import type { AuthState } from "@/stores/auth"
+import type { AuthState } from "@/stores/auth"
+
+import { HttpRequestError } from "@/request/http-error"
+import { ApiParseError } from "@/types/api"
+
+export function outcomeUnknown(error: unknown): boolean {
+  return error instanceof ApiParseError || (error instanceof HttpRequestError &&
+    (error.status === undefined || error.status >= 500 || error.status === 408))
+}
 
 /** 受保护的写操作领域。 */
 export type MutationDomain = "article" | "taxonomy" | "image"
@@ -25,13 +33,23 @@ export type MutationGuard = {
 }
 
 /** 创建供 article、taxonomy 与 image 适配器共享的认证写入守卫。 */
-export function createMutationGuard(currentState: () => AuthState): MutationGuard {
+export function createMutationGuard(currentState: () => AuthState, onContentWritten?: () => void): MutationGuard {
   return {
     async execute<Value>(domain: MutationDomain, operation: () => Promise<Value>): Promise<MutationResult<Value>> {
       if (currentState().kind !== "authenticated") {
         return { ok: false, error: { code: "MUTATION_BLOCKED", domain, reason: "请先登录后再执行写作操作" } }
       }
-      return { ok: true, value: await operation() }
+      try {
+        const value = await operation()
+        if (domain !== "image") onContentWritten?.()
+        return { ok: true, value }
+      } catch (error) {
+        if (domain !== "image" && (outcomeUnknown(error) ||
+          (error instanceof HttpRequestError && (error.status === 404 || error.status === 412)))) {
+          onContentWritten?.()
+        }
+        throw error
+      }
     },
   }
 }

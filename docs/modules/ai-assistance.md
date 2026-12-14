@@ -1,5 +1,7 @@
 # AI 辅助与 Run 生命周期
 
+**目录**：[工作台](#从工作台到结果) · [作者能力](#四种作者能力) · [写作流程](#写作同一个-run-内的准备生成与确认) · [状态与结果](#run-状态与结果判断) · [断线恢复](#刷新断线和离开页面) · [取消与费用](#取消与费用边界) · [幂等与重试](#结果不明时的幂等与重试) · [会话切换](#会话切换与本地保存) · [失败处理](#主要拒绝与失败怎么处理) · [事务归属](#服务数据与事务归属) · [源码与验证](#源码与验证入口)
+
 作者通过 AI 工作台完成站内检索、草稿生成、原文润色或独立问答，并在任务页查看进度、回应人工交互和取得结果。一次提交对应一个 Run；Run 是可查询、可恢复的服务端任务，不是文章，也不是浏览器连接。
 
 本页维护作者辅助业务和作者、公共搜索共用的 Run 规则。匿名身份、公开内容范围、公共接纳、额度与执行限制统一见 [公共 AI 搜索](public-ai-search.md)；作者登录与会话见 [身份认证](authentication.md)。接口字段与错误合同以 [OpenAPI](../../backend/api/openapi.yaml)、[AgentControlService Proto](../../contracts/proto/scyg/agent/v1/agent_control_service.proto) 和 [共用 Run Proto](../../contracts/proto/scyg/agent/v1/common.proto) 为准，四能力的业务输入、结果和交互以 [Agent contracts.py](../../agent/src/scyg_agent/agents/contracts.py) 为准。
@@ -70,9 +72,11 @@ flowchart TD
 
 这些阶段始终属于原 Run，不通过新建 Run 串接。每个阶段有自己的稳定 interactionId；刷新会取得当前持久交互，不重新生成已到达阶段的决定。三类控件分别映射文本提交、候选选择和最终确认，用户不需要编辑 JSON。
 
-回应必须绑定当前 interactionId。服务端在事务中锁定 Run 和交互，再校验决定和内容；文本或选择的 `400` 不消费待处理交互，修正后可作为新操作提交。旧交互、已消费决定或状态不允许时返回 `409`，页面查询新快照，不覆盖原决定。`payload` 缺失与显式 JSON null 是不同的合同值；null 不会被当成合法的补充文本或空选择。合法的空选择必须明确提交空 ID 列表。
+回应必须绑定当前 `interactionId`。服务端在同一事务中锁定 Run 和交互。无论是补充文本、选择参考文章还是确认草稿，记录决定前都要校验已保存的交互请求。请求缺失、结构无效、类型或交互 ID 不匹配时，服务端拒绝本次操作，交互仍待回应，也不登记本次操作的成功键。
 
-流程权威入口为 [WritingInput 与交互校验](../../agent/src/scyg_agent/agents/contracts.py)、[固定准备图与最终确认](../../agent/src/scyg_agent/agents/production.py)、[交互事务](../../agent/src/scyg_agent/application/control.py) 和 [前端交互控件](../../frontend/src/components/ai/AiInteraction.vue)。输入长度、候选数量与片段上限由对应合同和实现维护，不在本页复制参数表。
+文本或选择的 `400` 不消费待处理交互，修正后可作为新操作提交。旧交互、已消费决定或状态不允许时返回 `409`，页面查询新快照，不覆盖原决定。确认草稿时，服务端会区分未提供 `payload` 和显式传入 JSON `null`。补充文本和选择参考文章均不接受 `null`；不选任何文章时须明确提交空 ID 列表。
+
+流程权威入口为 [WritingInput 与交互校验](../../agent/src/scyg_agent/agents/contracts.py)、[固定准备图与最终确认](../../agent/src/scyg_agent/agents/writing.py)、[交互事务](../../agent/src/scyg_agent/application/run_resume.py) 和 [前端交互控件](../../frontend/src/components/ai/AiInteraction.vue)。输入长度、候选数量与片段上限由对应合同和实现维护，不在本页复制参数表。
 
 ## Run 状态与结果判断
 
@@ -104,7 +108,7 @@ flowchart TD
 
 取消是对业务执行和持久提交的围栏，不是对外部模型调用的撤销保证。已经发出的模型或 Blog RPC 可能已经执行；本地调用取消不能证明远端没有执行，更不能保证立即停费或退费。取消请求超时或响应丢失时也不能在本地直接判为已取消，应重试原操作或查询权威快照。
 
-围栏与提交实现见 [control.py](../../agent/src/scyg_agent/application/control.py)、[执行派发](../../agent/src/scyg_agent/agents/execution.py) 和 [terminal_commit.py](../../agent/src/scyg_agent/adapters/database/terminal_commit.py)。
+围栏与提交实现见 [取消事务](../../agent/src/scyg_agent/application/run_cancellation.py)、[执行派发](../../agent/src/scyg_agent/agents/execution.py) 和 [terminal_commit.py](../../agent/src/scyg_agent/adapters/database/terminal_commit.py)。
 
 ## 结果不明时的幂等与重试
 
@@ -154,6 +158,8 @@ HTTP 拒绝与 Run 执行失败不是同一件事：前者说明本次请求没�
 - **LangGraph checkpoint**：保存执行恢复点、准备结果和生成草稿，支持同 Run 继续；使用 Agent 应用数据库，但不代替业务状态快照或 SSE 事件日志。Provider 调用不纳入数据库事务，取消或本地回滚不能撤销已发生的外部成本。
 - **Blog 数据库与 Redis**：文章仍由 Blog 持有，Agent 不直连 Blog 数据库。Redis 承担 Worker 瞬时流及公共控制，不保存第二份业务结果真相；公开 SSE 从 Agent PostgreSQL 持久事件读取。公共控制的数据与补偿边界见公共页。
 
+恢复或取消任务时，若[事件写入](../../agent/src/scyg_agent/application/control_transaction.py)发生冲突，Agent 会回滚整个操作，不登记成功键。恢复失败时，原交互仍待回应；取消失败时，本次操作不会改变任务状态或撤销租约。若客户端只看到超时或服务错误，仍须按[结果不明时的幂等与重试](#结果不明时的幂等与重试)处理。
+
 因此没有覆盖“模型生成 + 保存文章”的跨服务事务：AI 成功只提交 Agent 的运行结果，文章变化必须由作者另行执行文章业务。持久化装配和进程生命周期见 [Agent 架构](../services/agent/architecture.md)，运行配置、模型和依赖故障操作见 [Agent 运行手册](../services/agent/operations.md)。
 
 ## 源码与验证入口
@@ -163,5 +169,6 @@ HTTP 拒绝与 Run 执行失败不是同一件事：前者说明本次请求没�
 - **页面与展示**：[AiWorkspace.vue](../../frontend/src/components/ai/AiWorkspace.vue)、[AiInteraction.vue](../../frontend/src/components/ai/AiInteraction.vue)、[AiResult.vue](../../frontend/src/components/ai/AiResult.vue)、[ai-run.ts](../../frontend/src/services/ai-run.ts)；API 映射在 [request/api/ai.ts](../../frontend/src/request/api/ai.ts)。
 - **业务与合同**：[contracts.py](../../agent/src/scyg_agent/agents/contracts.py)、[production.py](../../agent/src/scyg_agent/agents/production.py)、[control.py](../../agent/src/scyg_agent/application/control.py)、[terminal_commit.py](../../agent/src/scyg_agent/adapters/database/terminal_commit.py)；浏览器边界为 [agent_handler.go](../../backend/internal/transport/rest/agent_handler.go)。
 - **作者流程与恢复测试**：[ai-workspace.test.ts](../../frontend/tests/component/ai-workspace.test.ts) 覆盖未知创建、超窗显式新建、切换会话清理；[ai-run.test.ts](../../frontend/tests/unit/ai-run.test.ts) 覆盖先查后订阅、EOF、离页不取消、有限重连、原 key/body 重试及未知决定保留；[ai-business.test.ts](../../frontend/tests/component/ai-business.test.ts) 对应交互与结果展示。
-- **写作与事务测试**：[test_writing_preparation.py](../../agent/tests/agents/test_writing_preparation.py) 覆盖零/一/多候选、空选择、只读选中片段、来源约束及读取失败；[test_control_postgresql.py](../../agent/tests/application/test_control_postgresql.py) 覆盖共享成功 key、并发创建、输入不消费决定、一次性回应及取消撤销租约；[Worker 测试](../../agent/tests/worker/) 对应派发、持久化和恢复围栏。
+- **离线回归**：[生产工厂测试](../../agent/tests/agents/test_factory.py)通过真实执行图和模拟模型响应，验证模型档位、两种写作路径和审批后不重复生成草稿；[写作准备测试](../../agent/tests/agents/test_writing_preparation.py)覆盖候选选择、片段读取和来源约束；[任务控制测试](../../agent/tests/application/test_control_transitions.py)覆盖无效审批、可选回应和事件冲突。
+- **持久化与执行**：[控制事务测试](../../agent/tests/application/test_control_postgresql.py)在 PostgreSQL 中验证并发创建、成功键重放、一次性回应、取消撤销租约和冲突回滚；[终态提交测试](../../agent/tests/adapters/database/test_terminal_commit_postgresql.py)验证任务取消后旧 Worker 无法提交成功结果。[Worker 测试](../../agent/tests/worker/)覆盖派发、持久化和恢复。
 - **执行验证**：命令及前置条件见 [Frontend 开发指南](../services/frontend/development.md) 和 [Agent 开发指南](../services/agent/development.md)。真实跨服务验收需要 Blog、Agent、PostgreSQL、Redis、Provider 与浏览器链路；静态测试或能打开页面不能替代该结论。

@@ -52,7 +52,7 @@ async function installApi(page: Page, scenario: ApiScenario): Promise<void> {
       const body = request.postDataJSON() as Record<string, unknown>
       scenario.requests.articleBodies.push(body)
       if (scenario.saveFails) {
-        await route.fulfill({ status: 500, json: { detail: "受控文章保存失败" } })
+        await route.fulfill({ status: 400, json: { detail: "受控文章保存失败" } })
         return
       }
       await route.fulfill({ status: 201, json: {
@@ -117,19 +117,114 @@ test("Edge 上传 JPEG 后写入远程 URL，保存成功不删除", async ({ pa
 
   // When: 通过真实文件输入选择 JPEG 并保存文章。
   await page.locator('input[type="file"]').first().setInputFiles("public/images/hero-starry.jpg")
-  const uploadedImage = page.locator(`img[src="${API_ROOT}${IMAGE_PATH}"]`)
+  const uploadedImage = page.getByTestId("markdown-layout").locator(`img[src="${API_ROOT}${IMAGE_PATH}"]`)
   await expect.poll(() => uploadedImage.evaluate((image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true)
   await page.getByTestId("save-article").click()
   await expect(page.getByText("文章已保存").first()).toBeVisible()
+  await expect(page).toHaveURL(/\/author\/articles\/101\/edit$/)
+  await expect(page.getByTestId("article-title")).toHaveValue("Edge 图片保存验收")
   await page.screenshot({ path: "../.omo/evidence/task-9-edge-upload-save.png", fullPage: true })
+  await page.getByRole("link", { name: "新文章" }).click()
+  await expect(page.getByTestId("article-title")).toHaveValue("")
+  await expect(page.getByRole("checkbox", { name: "Vue", exact: true })).not.toBeChecked()
 
   // Then: 浏览器生成 multipart boundary，Markdown 合同不增加图片字段。
   expect(original).not.toContain(IMAGE_PATH)
   expect(api.requests.multipartHeaders[0]).toMatch(/^multipart\/form-data; boundary=/)
   expect(api.requests.articleBodies[0]).toMatchObject({ content: expect.stringContaining(`${API_ROOT}${IMAGE_PATH}`), articleTypeId: 1, tagIds: [1], slug: "edge-test-article", status: 1 })
   expect(api.requests.articleBodies[0]).not.toHaveProperty("images")
+  expect(api.requests.articleBodies[0]).toMatchObject({ digest: "Edge 图片保存验收" })
   expect(api.requests.deletes).toEqual([])
   expect(browserErrors).toEqual([])
+})
+
+test("保存期间不能离开或退出，保存失败后保留原草稿", async ({ page }) => {
+  await installApi(page, scenario())
+  const started = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  await page.route(`${API_ROOT}/api/v1/manage/articles`, async route => {
+    started.resolve()
+    await finish.promise
+    await route.fulfill({ status: 409, json: { detail: "链接名冲突" } })
+  })
+  await page.goto("/author/articles/new")
+  await page.getByTestId("article-title").fill("未提交的标题")
+  await page.getByRole("combobox").click()
+  await page.getByRole("option", { name: "工程笔记", exact: true }).click()
+  await page.getByTestId("save-article").click()
+  await started.promise
+  await page.getByRole("link", { name: "分类与标签" }).click()
+  await expect(page.getByText("请等待保存结束后再离开页面").first()).toBeVisible()
+  await expect(page).toHaveTitle(/新建文章/)
+  await page.getByRole("button", { name: "退出登录" }).click()
+  await expect(page).toHaveURL(/\/author\/articles\/new$/)
+  finish.resolve()
+  await expect(page.getByText("文章保存冲突").first()).toBeVisible()
+  await expect(page.getByTestId("article-title")).toHaveValue("未提交的标题")
+  await page.getByRole("link", { name: "分类与标签" }).click()
+  await expect(page).toHaveURL(/\/author\/taxonomy$/)
+})
+
+test("字典页创建结果不明时显示提交名称，重新读取不重放写入", async ({ page }) => {
+  await installApi(page, scenario())
+  let writes = 0
+  let reads = 0
+  await page.route(`${API_ROOT}/api/v1/manage/tags**`, async route => {
+    if (route.request().method() === "POST") {
+      writes++
+      await route.fulfill({ status: 503, json: { detail: "服务暂时不可用" } })
+      return
+    }
+    reads++
+    if (reads === 2) {
+      await route.fulfill({ status: 503, json: { detail: "未能读取字典" } })
+      return
+    }
+    await route.fallback()
+  })
+  await page.goto("/author/taxonomy")
+  await page.getByTestId("create-tag").click()
+  await page.getByTestId("tag-name").fill("  写作笔记  ")
+  await page.getByTestId("submit-create-tag").click()
+  const alert = page.getByTestId("taxonomy-read-error")
+  await expect(alert).toContainText("标签“写作笔记”")
+  await alert.getByRole("button", { name: "重新读取" }).click()
+  await expect(alert).toHaveCount(0)
+  expect(reads).toBe(3)
+  expect(writes).toBe(1)
+})
+
+test("字典页改名遇到版本冲突，获取最新名称并重新确认后才提交", async ({ page }) => {
+  await installApi(page, scenario())
+  const versions: string[] = []
+  await page.route(`${API_ROOT}/api/v1/manage/article-types**`, async route => {
+    const request = route.request()
+    const item = {
+      id: 1, image: null, menu: 1, createdAt: "2026-07-13T00:00:00Z", updatedAt: null,
+      name: versions.length ? "新的分类名" : "工程笔记", version: versions.length + 1,
+    }
+    if (request.method() === "GET") {
+      await route.fulfill({ json: { items: [item], page: { number: 1, size: 100, totalItems: 1, totalPages: 1 } } })
+      return
+    }
+    expect(request.method()).toBe("PATCH")
+    versions.push(request.headers()["if-match"] ?? "")
+    if (versions.length === 1) await route.fulfill({ status: 412, json: { detail: "版本已变化" } })
+    else await route.fulfill({ json: { ...item, version: 3, name: request.postDataJSON().name } })
+  })
+  await page.goto("/author/taxonomy")
+  await page.getByRole("button", { name: "修改分类“工程笔记”" }).click()
+  const input = page.getByTestId("taxonomy-update-article-type-name")
+  const submit = page.getByTestId("submit-taxonomy-update")
+  await input.fill("技术")
+  await submit.click()
+  await expect(input).toHaveValue("新的分类名")
+  await expect(submit).toBeDisabled()
+  expect(versions).toEqual(['"1"'])
+  await input.fill("技术笔记")
+  await submit.click()
+  await expect(page.getByRole("button", { name: "修改分类“技术笔记”" })).toBeVisible()
+  expect(versions).toEqual(['"1"', '"2"'])
 })
 
 test("Edge 上传失败保持正文不变", async ({ page }) => {
@@ -143,6 +238,7 @@ test("Edge 上传失败保持正文不变", async ({ page }) => {
   await page.locator('input[type="file"]').first().setInputFiles({ name: "upload-failure.png", mimeType: "image/png", buffer: PNG_BYTES })
   // Then: 失败反馈为中文且受控正文未变化。
   await expect(page.getByText("图片上传失败").first()).toBeVisible()
+  if (original === null) throw new Error("未读取到上传前的正文")
   await expect(editor).toHaveText(original)
   await page.screenshot({ path: "../.omo/evidence/task-9-edge-upload-failure.png", fullPage: true })
 })
@@ -157,7 +253,7 @@ test("Edge 保存失败与离页均按 id 取消，DELETE 失败由 TTL 兜底",
   await page.getByRole("combobox").click()
   await page.getByRole("option", { name: "工程笔记", exact: true }).click()
   await page.locator('input[type="file"]').first().setInputFiles({ name: "save-failure.png", mimeType: "image/png", buffer: PNG_BYTES })
-  await expect(page.locator(`img[src="${API_ROOT}${IMAGE_PATH}"]`)).toBeAttached()
+  await expect(page.getByTestId("markdown-layout").locator(`img[src="${API_ROOT}${IMAGE_PATH}"]`)).toBeAttached()
   await page.getByTestId("save-article").click()
   // When: 保存失败触发取消，随后离开页面验证取消集合已收敛。
   await expect(page.getByText("保存失败").first()).toBeVisible()
@@ -169,13 +265,27 @@ test("Edge 保存失败与离页均按 id 取消，DELETE 失败由 TTL 兜底",
   await page.screenshot({ path: "../.omo/evidence/task-9-edge-save-failure-cleanup.png", fullPage: true })
 })
 
+test("退出前使用原会话取消尚未保存的图片，随后清除凭据", async ({ page }) => {
+  const api = scenario()
+  await installApi(page, api)
+  await page.goto("/author/articles/new")
+  await page.locator('input[type="file"]').first().setInputFiles("public/images/hero-starry.jpg")
+  await expect(page.getByTestId("markdown-layout").locator(`img[src="${API_ROOT}${IMAGE_PATH}"]`)).toBeAttached()
+  const removed = page.waitForRequest(request => request.method() === "DELETE")
+  await page.getByRole("button", { name: "退出登录" }).click()
+  expect((await removed).headers()["authorization"]).toBe(`Bearer ${authorSession.accessToken}`)
+  await expect(page).toHaveURL(/\/$/)
+  expect(await page.evaluate(() => localStorage.getItem("scyg.auth.session"))).toBeNull()
+  expect(api.requests.deletes).toEqual([`/api/v1/article-images/${IMAGE_ID}`])
+})
+
 test("Edge 未保存离页按 id 取消待提交图片", async ({ page }) => {
   // Given: 图片已上传但文章尚未保存。
   const api = scenario()
   await installApi(page, api)
   await page.goto("/author/articles/new")
   await page.locator('input[type="file"]').first().setInputFiles("public/images/hero-starry.jpg")
-  await expect(page.locator(`img[src="${API_ROOT}${IMAGE_PATH}"]`)).toBeAttached()
+  await expect(page.getByTestId("markdown-layout").locator(`img[src="${API_ROOT}${IMAGE_PATH}"]`)).toBeAttached()
   // When: 用户直接离开写作台。
   await page.getByRole("link", { name: "SCYG 写作台" }).click()
   // Then: 卸载生命周期按响应 id 发出一次取消。

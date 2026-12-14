@@ -1,9 +1,6 @@
 """单个围栏 Run 的执行、续租、流发布与原子终态提交。"""  # noqa: D415
 
-from collections import deque
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from hashlib import sha256
 from typing import Final
 
@@ -38,7 +35,6 @@ from scyg_agent.domain.runs import (
     InteractionId,
     Run,
     RunFailed,
-    RunId,
     RunStatus,
     RunSucceeded,
 )
@@ -52,7 +48,7 @@ from scyg_agent.domain.runs.repository import (
     RunLease,
 )
 
-from .config import DEFAULT_STREAM_FLUSH_CHARS, DEFAULT_STREAM_FLUSH_INTERVAL, WorkerConfig
+from .config import WorkerConfig
 from .contracts import WorkerDependencies
 from .identity import command_id as make_command_id
 from .identity import event_id
@@ -62,155 +58,33 @@ REDIS_FAILURE_CODE: Final = "redis_failure"
 REDIS_FAILURE_MESSAGE: Final = "Redis 流存储不可用"
 
 
-@dataclass(slots=True)
-class _RunStreamPublisher:
-    """Publish fenced transient events with bounded text buffering."""
-
-    store: RedisStreamStore
-    run_id: RunId
-    attempt: int
-    flush_chars: int = DEFAULT_STREAM_FLUSH_CHARS
-    flush_interval: timedelta = DEFAULT_STREAM_FLUSH_INTERVAL
-    sequence: int = 0
-    _text_parts: deque[str] = field(default_factory=deque)
-    _buffered_chars: int = 0
-    _last_flush_at: datetime | None = None
-
-    async def activate(self) -> None:
-        """Fence this attempt before any transient output is written."""
-        _ = await self.store.activate_attempt(self.run_id, self.attempt)
-        self._last_flush_at = None
-
-    async def publish(
-        self, kind: RedisStreamKind, payload: Mapping[str, str], occurred_at: datetime
-    ) -> None:
-        """Append one bounded envelope and advance sequence only after success."""
-        _ = await self.store.append(
-            StreamEnvelope(
-                self.run_id,
-                self.attempt,
-                kind,
-                self.sequence,
-                occurred_at,
-                dict(payload),
-            )
-        )
-        self.sequence += 1
-
-    async def publish_text(self, content: str, occurred_at: datetime) -> None:
-        """Buffer text and flush full chunks or an elapsed interval."""
-        if not content:
-            return
-        self._text_parts.append(content)
-        self._buffered_chars += len(content)
-        last_flush_at = self._last_flush_at
-        if last_flush_at is None:
-            last_flush_at = occurred_at
-            self._last_flush_at = occurred_at
-        if self._buffered_chars and occurred_at - last_flush_at >= self.flush_interval:
-            await self.flush(occurred_at)
-
-    async def flush(self, occurred_at: datetime) -> None:
-        """Flush all buffered text before terminal or control events."""
-        await self._flush_full_chunks(occurred_at)
-        if self._buffered_chars:
-            chunk = self._take_text(self._buffered_chars)
-            await self.publish(RedisStreamKind.TEXT_DELTA, {"text": chunk}, occurred_at)
-        self._last_flush_at = occurred_at
-
-    async def _flush_full_chunks(self, occurred_at: datetime) -> None:
-        """Flush only complete chunks, retaining a bounded remainder."""
-        flushed = False
-        while self._buffered_chars >= self.flush_chars:
-            chunk = self._take_text(self.flush_chars)
-            await self.publish(RedisStreamKind.TEXT_DELTA, {"text": chunk}, occurred_at)
-            flushed = True
-        if flushed:
-            self._last_flush_at = occurred_at
-
-    def _take_text(self, limit: int) -> str:
-        """Remove and return at most one configured text chunk."""
-        remaining = limit
-        parts: list[str] = []
-        while remaining and self._text_parts:
-            part = self._text_parts[0]
-            if len(part) <= remaining:
-                parts.append(self._text_parts.popleft())
-                remaining -= len(part)
-            else:
-                parts.append(part[:remaining])
-                self._text_parts[0] = part[remaining:]
-                remaining = 0
-        chunk = "".join(parts)
-        self._buffered_chars -= len(chunk)
-        return chunk
-
-
-def _stream_publisher(
-    dependencies: WorkerDependencies, run: Run, lease: RunLease, config: WorkerConfig
-) -> _RunStreamPublisher | None:
-    """Create a publisher only when production injected the Redis stream port."""
-    if dependencies.stream_store is None:
-        return None
-    return _RunStreamPublisher(
-        dependencies.stream_store,
-        run.id,
-        lease.attempt,
-        config.stream_flush_chars,
-        config.stream_flush_interval,
-    )
-
-
-async def _publish_control(
-    publisher: _RunStreamPublisher,
-    kind: RedisStreamKind,
-    payload: Mapping[str, str],
-    occurred_at: datetime,
-) -> None:
-    """Flush pending text before an immediate control or terminal event."""
-    await publisher.flush(occurred_at)
-    await publisher.publish(kind, payload, occurred_at)
-
-
 async def _publish_agent_outcome(
-    publisher: _RunStreamPublisher | None,
+    store: RedisStreamStore,
+    lease: RunLease,
     outcome: AgentRunOutcome,
     occurred_at: datetime,
 ) -> None:
     """Map the structured AgentRunner outcome to one safe transient frame."""
-    if publisher is None:
-        return
+    kind = RedisStreamKind.TERMINAL
     match outcome:
         case AgentSucceeded(capability=capability) as succeeded:
-            result = succeeded.terminal_result()
-            await _publish_control(
-                publisher,
-                RedisStreamKind.TERMINAL,
-                {
-                    "status": "succeeded",
-                    "capability": capability.value,
-                    "result_digest": result.digest,
-                },
-                occurred_at,
-            )
+            payload = {
+                "status": "succeeded",
+                "capability": capability.value,
+                "result_digest": succeeded.terminal_result().digest,
+            }
         case AgentWaitingForApproval(request=request):
-            await _publish_control(
-                publisher,
-                RedisStreamKind.APPROVAL_REQUIRED,
-                {
-                    "interaction_id": request.interaction_id,
-                    "title": request.title,
-                    "kind": request.kind,
-                },
-                occurred_at,
-            )
+            kind = RedisStreamKind.APPROVAL_REQUIRED
+            payload = {
+                "interaction_id": request.interaction_id,
+                "title": request.title,
+                "kind": request.kind,
+            }
         case AgentFailed(failure=failure):
-            await _publish_control(
-                publisher,
-                RedisStreamKind.TERMINAL,
-                {"status": "failed", "error_code": failure.kind.value},
-                occurred_at,
-            )
+            payload = {"status": "failed", "error_code": failure.kind.value}
+    _ = await store.append(
+        StreamEnvelope(lease.run_id, lease.attempt, kind, 0, occurred_at, payload)
+    )
 
 
 async def execute_lease(
@@ -243,36 +117,32 @@ async def execute_lease(
     if not isinstance(admitted, Renewed):
         return
     lease = admitted.lease
-    ownership = {"active": True}
-    publisher = _stream_publisher(dependencies, loaded, lease, config)
     try:
-        if publisher is not None:
-            await publisher.activate()
+        if dependencies.stream_store is not None:
+            await dependencies.stream_store.activate_attempt(loaded.id, lease.attempt)
     except StaleAttemptError:
         return
     except RedisUnavailableError:
-        if ownership["active"]:
-            await _commit_failure(
-                loaded,
-                lease,
-                dependencies,
-                error_code=REDIS_FAILURE_CODE,
-                error_message=REDIS_FAILURE_MESSAGE,
-            )
+        await _commit_failure(
+            loaded,
+            lease,
+            dependencies,
+            error_code=REDIS_FAILURE_CODE,
+            error_message=REDIS_FAILURE_MESSAGE,
+        )
         return
-    await _execute_agent(loaded, lease, dependencies, config, ownership, publisher)
+    await _execute_agent(loaded, lease, dependencies, config)
 
 
-async def _execute_agent(  # noqa: PLR0913
+async def _execute_agent(
     run: Run,
     lease: RunLease,
     dependencies: WorkerDependencies,
     config: WorkerConfig,
-    ownership: dict[str, bool],
-    publisher: _RunStreamPublisher | None,
 ) -> None:
     """Run the structured AgentRunner while retaining the lease fence."""
     runner = dependencies.agent_runner
+    ownership = {"active": True}
     outcome: AgentRunOutcome | None = None
     deadline = float("inf")
     if run.content_scope is ContentScope.PUBLIC:
@@ -314,10 +184,12 @@ async def _execute_agent(  # noqa: PLR0913
     if outcome is None:
         outcome = AgentFailed(_internal_agent_failure())
     accepted = await _commit_agent(run, lease, dependencies, outcome)
-    if not accepted:
+    if not accepted or dependencies.stream_store is None:
         return
     try:
-        await _publish_agent_outcome(publisher, outcome, dependencies.clock())
+        await _publish_agent_outcome(
+            dependencies.stream_store, lease, outcome, dependencies.clock()
+        )
     except (StaleAttemptError, RedisUnavailableError):
         # PostgreSQL already owns the accepted outcome; transient failure cannot rewrite it.
         return

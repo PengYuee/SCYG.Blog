@@ -23,7 +23,7 @@ func (service *Service) PublishInTx(ctx context.Context, tx *gorm.DB, input Publ
 	if err := authorize(service.authorizer, ctx, ActionPublishArticle, "article", input.ID); err != nil {
 		return Result{}, err
 	}
-	return service.transitionInTx(ctx, tx, input.ID, input.Version, true)
+	return service.transitionInTx(ctx, tx, input.ID, input.Version, (*Article).Publish)
 }
 
 // ArchiveInTx authorizes and archives on the caller-owned connection.
@@ -31,10 +31,12 @@ func (service *Service) ArchiveInTx(ctx context.Context, tx *gorm.DB, input Arch
 	if err := authorize(service.authorizer, ctx, ActionArchiveArticle, "article", input.ID); err != nil {
 		return Result{}, err
 	}
-	return service.transitionInTx(ctx, tx, input.ID, input.Version, false)
+	return service.transitionInTx(ctx, tx, input.ID, input.Version, (*Article).Archive)
 }
 
-func (service *Service) transitionInTx(ctx context.Context, tx *gorm.DB, rawID int64, rawVersion uint64, publish bool) (Result, error) {
+type lifecycleChange func(*Article, Version, Clock) error
+
+func (service *Service) transitionInTx(ctx context.Context, tx *gorm.DB, rawID int64, rawVersion uint64, change lifecycleChange) (Result, error) {
 	if tx == nil {
 		return Result{}, internal(errors.New("article transaction is nil"))
 	}
@@ -42,17 +44,17 @@ func (service *Service) transitionInTx(ctx context.Context, tx *gorm.DB, rawID i
 	if err != nil {
 		return Result{}, validation(err)
 	}
+	return service.applyTransition(ctx, tx, id, version, change)
+}
+
+// Both transaction owners use the same conditional save. The owner notifies after commit.
+func (service *Service) applyTransition(ctx context.Context, tx *gorm.DB, id ArticleID, version Version, change lifecycleChange) (Result, error) {
 	repo := &Repository{db: tx}
 	value, err := repo.Find(ctx, id)
 	if err != nil {
 		return Result{}, err
 	}
-	if publish {
-		err = value.Publish(version, service.clock)
-	} else {
-		err = value.Archive(version, service.clock)
-	}
-	if err != nil {
+	if err := change(value, version, service.clock); err != nil {
 		return Result{}, stable(err)
 	}
 	if err := repo.Save(ctx, value); err != nil {

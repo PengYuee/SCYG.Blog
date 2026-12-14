@@ -10,7 +10,7 @@ const TAXONOMY_PAGE_SIZE = 100
 
 /** 管理端标签 API 适配器契约。 */
 export interface TagApi {
-  readonly list: (filter?: string) => Promise<readonly AuthorTag[]>
+  readonly list: (filter?: string, signal?: AbortSignal) => Promise<readonly AuthorTag[]>
   readonly detail: (id: number) => Promise<AuthorTag>
   readonly create: (name: string) => Promise<AuthorTag>
   readonly update: (request: TagUpdateRequest) => Promise<AuthorTag>
@@ -31,12 +31,18 @@ export function parseTags(input: unknown): readonly Tag[] {
 }
 export function createTagApi(client: HttpTransport): TagApi {
   return {
-    async list(filter?: string): Promise<readonly AuthorTag[]> {
+    async list(filter?: string, signal?: AbortSignal): Promise<readonly AuthorTag[]> {
       const query = filter?.trim()
       const params: NonNullable<ListManageTagsData["query"]> = { pageSize: TAXONOMY_PAGE_SIZE, ...(query === undefined || query.length === 0 ? {} : { q: query }) }
-      const firstPage = mapTags((await client.get(TAG_ROUTE, { authPolicy: "author", params: { ...params, page: 1 } })).data)
+      const readPage = async (page: number) => {
+        signal?.throwIfAborted()
+        const response = await client.get(TAG_ROUTE, { authPolicy: "author", params: { ...params, page }, ...(signal && { signal }) })
+        signal?.throwIfAborted()
+        return mapTags(response.data)
+      }
+      const firstPage = await readPage(1)
       const items: AuthorTag[] = [...firstPage.items]
-      for (let page = 2; page <= firstPage.totalPages; page += 1) items.push(...mapTags((await client.get(TAG_ROUTE, { authPolicy: "author", params: { ...params, page } })).data).items)
+      for (let page = 2; page <= firstPage.totalPages; page += 1) items.push(...(await readPage(page)).items)
       return items
     },
     async detail(id: number): Promise<AuthorTag> {

@@ -42,7 +42,8 @@ backend/
 | 文章规则、查询、持久化 | `internal/modules/content/article/` | Article feature 的 Service、Query Service、Repository、Persistence Record、校验与错误 |
 | 分类与标签 | `internal/modules/content/taxonomy/` | taxonomy feature 的按业务主体拆分的 Service、Query Service、Repository、Persistence Record、校验与错误 |
 | 图片与 Blob 生命周期 | `internal/modules/content/image/` | 图片 Service、引用替换、Repository、Persistence Record、Blob、Policy 与清理 |
-| 跨 feature 文章协作 | `internal/modules/content/application/` | `ArticleImages` 协调文章/图片；`ArticleResponses` 维护文章/分类的读取快照及写响应事务 |
+| 跨 feature 文章协作 | `internal/modules/content/application/` | `ArticleQueries` 负责读取快照，`ArticleCommands` 负责写入和分类装配，`ArticleImages` 协调图片引用 |
+| 公开文章条件 | `internal/modules/content/internal/articlevisibility/` | 文章列表、详情和公开分类、标签统计共用已发布且未删除的条件 |
 | content 共享协作者 | `internal/modules/content/security.go`、`clock.go` | 授权、作者身份和 Clock；不承载业务方法 |
 | REST handler | `internal/transport/rest/content/` | 窄接口、DTO、headers、HTTP 状态、multipart 和错误映射 |
 | OpenAPI 契约 | `api/openapi.yaml` | REST 对外 API 的源契约 |
@@ -54,8 +55,6 @@ backend/
 | 测试 | 相邻受测包或既有后端测试包 | 领域、持久化、transport、架构和用户可观察行为验证 |
 
 向现有 `content` 模块增加能力时，按上表把规则、查询和持久化放入最近适用的 feature；跨 feature 写入放入具名 `content/application` 动作；REST 映射放入 `internal/transport/rest/content/`。简单功能使用聚焦测试和 `qa:feature`；改变契约或数据时使用 `qa:contract`，schema 变更增加 migration roundtrip 与真实数据库 integration 或 E2E；改变生命周期、新模块或边界时保留架构 import checks 及相关 bootstrap、数据库、container 和 E2E 门禁。公开 REST 契约变更必须同步更新 `api/openapi.yaml` 和生成 bindings；只有 schema/data 变更才需要 SQL migration，只有生命周期或依赖接线变更才需要 bootstrap wiring。只有出现一个真实且独立的业务领域时，才新建顶层模块。
-
-文件导航规则：先按业务主体、生命周期、不变量、事务边界或独立变更原因划分文件，再在每个业务边界内区分 Service、Repository、持久化 Record、Projection 和 Mapper。文件名优先使用 `<business>_<role>.go`；数据库行结构优先使用 `<business>_record.go` 或 `<business>_gorm.go`。不得使用跨业务的通用 `query.go`、`write.go`，也不得在一个文件中混合 Service、Repository、Record 和 Mapper。文件大小只是 review 触发条件，不是机械拆分阈值。
 
 必须保持以下硬边界：feature 的业务代码不导入同一顶层模块的 sibling feature 或 `application`；`content/application` 只负责具名跨 feature 协作与事务，不写 SQL、不访问 Persistence Record/Repository；feature 的 Service/校验与 application 不导入 Gin、HTTP DTO 或 OpenAPI generated，feature Repository 才能使用 GORM 与 platform/database 完成自身表的持久化；REST 只依赖消费方窄接口；持久化通过版本化 SQL migrations 演进，不使用 `AutoMigrate`；bootstrap 独占运行时构造，并负责 migration、readiness、创建失败和关闭时的有界逆序资源清理。详细规则见 [`../guides/module-extension.md`](../guides/module-extension.md)。
 
@@ -123,7 +122,7 @@ public_search 的 Redis 地址、环境前缀、凭证期限、输入限制、GC
 ## HTTP 与 OpenAPI
 [`api/openapi.yaml`](../../../../backend/api/openapi.yaml) 是 REST API 契约的唯一所有者。生成的绑定和传输模型位于 [`internal/generated/openapi`](../../../../backend/internal/generated/openapi)，REST 内容 handler 在边界处把生成 DTO、multipart、`ETag`/`If-Match` 和 RFC 9457 错误映射为 article、taxonomy、image 与 application 的协议无关命令、查询和结果类型。运行时文档由 [`internal/transport/rest/apidocs`](../../../../backend/internal/transport/rest/apidocs) 提供 `/docs`、`/openapi.yaml` 和 `/docs/assets/scalar.js`；Scalar 资产自托管，不依赖运行时 CDN。
 
-文章 REST 响应由 `application.ArticleResponses` 协调 article/taxonomy：只读装配在 RepeatableRead 事务内调用各 feature 的 InTx 查询，写响应在原写事务内完成装配；REST mapper 只做协议转换，不二次查询分类。正文、分类摘要及装配失败的业务结果见[文章管理](../../../modules/articles.md)，受管图片识别与引用规则见[文章图片](../../../modules/article-images.md)。这里维护事务装配的技术落点，不重复业务约束。
+`application.ArticleQueries` 在只读 RepeatableRead 事务内读取文章和分类。`application.ArticleCommands` 在写事务提交前锁定并装配分类摘要。两者共用分类装配逻辑，REST mapper 只做协议转换。失败时的业务结果见[文章管理](../../../modules/articles.md)，受管图片识别与引用规则见[文章图片](../../../modules/article-images.md)。
 
 Agent HTTP/SSE 的 handler、认证策略与出站 adapter 在本服务内装配；Blog 不另建 Run、事件或结果存储。业务入口与恢复语义分别见 [AI 任务与作者辅助](../../../modules/ai-assistance.md)和[公共 AI 搜索](../../../modules/public-ai-search.md)，浏览器身份边界见[登录与会话](../../../modules/authentication.md)。SSE 的完整 frame、opaque cursor 与就绪信号仍按[流式合同](../../agent/streaming.md)执行。
 
@@ -131,14 +130,14 @@ Agent HTTP/SSE 的 handler、认证策略与出站 adapter 在本服务内装配
 
 ## `content` 模块边界
 
-content 与 identity 是并列模块。content 根只保留共享 security.go 与 clock.go；article、taxonomy、image、operation 分别承载内容能力和成功账本，跨 feature 读写由 application.ArticleImages、ArticleResponses 与 ArticleOperations 拥有事务边界。REST 与 gRPC 只持有操作所需的窄接口，不接收数据库、Repository 或 Blob filesystem。
+content 与 identity 是并列模块。content 根只保留共享 security.go 与 clock.go。REST 与 gRPC 只持有操作所需的窄接口，不接收数据库、Repository 或 Blob filesystem。
 
 依赖方向如下：
 
 - `content/article` 负责文章规则、查询、Persistence Record、Repository、校验与错误，不导入 taxonomy、image 或 `content/application`。
 - `content/taxonomy` 负责 ArticleType、Tag 的规则、查询和 Persistence Record；为删除判定执行局部只读查询，但不导入 article Record 或 package。
 - `content/image` 负责图片元数据、引用关系、Persistence Record、Blob、Policy、上传/读取/取消和清理，不导入 article 或 `content/application`。
-- `content/application` 只负责具名跨 feature 协作与事务；`ArticleImages` 协调 article/image，`ArticleResponses` 调用各 feature 的 InTx 查询装配分类摘要，不写 SQL、不访问 Persistence Record 或 Repository。
+- `content/application` 负责跨 feature 协作与事务，不写 SQL、不访问持久化 Record 或 Repository。创建和修改正文时，`ArticleImages` 在事务外检查文件，在事务内同步引用。发布和归档直接调用文章服务。
 - `content/operation` 拥有文章操作成功账本，`ArticleOperations` 协调同一 PostgreSQL 事务的键仲裁与具名业务动作；Blob 预备读取保持在持锁事务之外，过期账本清理由已有 worker 承载。幂等窗口、成功重放及失败结果见[文章管理](../../../modules/articles.md)，不在架构页维护第二套规则。
 - `internal/transport/rest/content` 负责 OpenAPI DTO、HTTP 状态、headers、multipart 和错误响应，依赖消费方窄接口，不把传输类型带入 feature/application。
 

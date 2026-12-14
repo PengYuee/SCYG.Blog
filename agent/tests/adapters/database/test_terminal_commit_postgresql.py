@@ -22,6 +22,7 @@ from scyg_agent.adapters.database.terminal_commit import (
     PostgreSQLTerminalCommitter,
     TerminalStage,
 )
+from scyg_agent.application.run_cancellation import cancel_in_session
 from scyg_agent.domain.ports.audit_store import AuditFact
 from scyg_agent.domain.ports.event_store import AppendRequest
 from scyg_agent.domain.ports.idempotency import AuditMetadata
@@ -30,6 +31,7 @@ from scyg_agent.domain.ports.terminal_commit import (
     TerminalCommitRequest,
     TerminalCommitted,
     TerminalReplay,
+    TerminalStateConflict,
 )
 from scyg_agent.domain.runs import (
     CommandId,
@@ -43,7 +45,6 @@ from scyg_agent.domain.runs import (
     UserId,
 )
 from scyg_agent.domain.runs.repository import (
-    CancellationRequest,
     ClaimRequest,
     CompletionRequest,
     LeaseGuard,
@@ -155,18 +156,41 @@ async def test_concurrent_terminal_commit_has_one_commit_and_one_replay(
 
 
 @pytest.mark.anyio
-async def test_cancellation_wins_race_until_owner_commits_cancelled(
+@pytest.mark.parametrize(
+    ("immediate", "expected"),
+    [(True, TerminalStateConflict), (False, TerminalCancellationRequested)],
+)
+async def test_cancellation_prevents_stale_terminal_commit(
     terminal_environment: tuple[async_sessionmaker[AsyncSession], AsyncEngine],
+    expected: type[TerminalStateConflict] | type[TerminalCancellationRequested],
+    *,
+    immediate: bool,
 ) -> None:
     sessions, _ = terminal_environment
     lease, request = await _seed_request(sessions, "cancel")
-    repository = PostgreSQLRunRepository(sessions)
-    _ = await repository.request_cancellation(CancellationRequest(lease.run_id, NOW))
+    async with sessions.begin() as session:
+        if immediate:
+            await cancel_in_session(
+                session, "user-terminal", str(lease.run_id), ContentScope.AUTHOR, "agent_events"
+            )
+        else:
+            # Exercise the separate terminal SQL contract for a preexisting active marker.
+            row = (
+                await session.execute(
+                    select(RunRecord).where(RunRecord.run_id == str(lease.run_id))
+                )
+            ).scalar_one()
+            row.cancellation_requested_at = NOW
     committer = PostgreSQLTerminalCommitter(sessions, "agent_events")
 
     result = await committer.commit(request)
 
-    assert isinstance(result, TerminalCancellationRequested)
+    assert isinstance(result, expected)
+    async with sessions() as session:
+        current = await session.get(RunRecord, str(lease.run_id))
+        assert current is not None
+        assert current.status == ("cancelled" if immediate else "running")
+        assert current.revision == lease.revision + int(immediate)
 
 
 async def _commit_into(

@@ -22,13 +22,7 @@ func NewRepository(db *gorm.DB) (*Repository, error) {
 	return &Repository{db: db}, nil
 }
 
-func (repo *Repository) internal() *repository { return newRepository(repo.db) }
-
-type repository struct{ db *gorm.DB }
-
-func newRepository(db *gorm.DB) *repository { return &repository{db: db} }
-
-func (repo *repository) classifyMiss(ctx context.Context, table string, id int64, expected uint64) error {
+func (repo *Repository) classifyMiss(ctx context.Context, table string, id int64, expected uint64) error {
 	var row struct {
 		Version   uint64 `gorm:"column:version"`
 		IsDeleted bool   `gorm:"column:is_deleted"`

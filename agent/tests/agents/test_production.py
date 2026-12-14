@@ -30,16 +30,11 @@ from scyg_agent.agents import (
 )
 from scyg_agent.agents.context import AgentRequestContext, Quality
 from scyg_agent.agents.execution import PostgreSQLExecutionDispatch
-from scyg_agent.agents.production import (
-    AgentGraph,
-    AgentRunnerConfig,
-    ApprovalRejectedError,
-    LangChainAgentRunner,
-    RecipeGraph,
-    WritingApproval,
-)
+from scyg_agent.agents.graph_types import AgentGraph, RecipeGraph
+from scyg_agent.agents.production import AgentRunnerConfig, LangChainAgentRunner
 from scyg_agent.agents.recipes import default_recipe_registry
 from scyg_agent.agents.runner import AgentFailed, AgentSucceeded, AgentWaitingForApproval
+from scyg_agent.agents.writing import ApprovalRejectedError, WritingApproval
 from scyg_agent.domain.runs import ContentScope, RunId
 from scyg_agent.domain.runs.input import RunInput
 from scyg_agent.domain.runs.repository import LeaseGuard

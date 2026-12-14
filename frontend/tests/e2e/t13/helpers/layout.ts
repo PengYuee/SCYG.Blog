@@ -5,13 +5,16 @@ type DesktopGeometry = {
   readonly contentTop: number
   readonly bodyTop: number
   readonly headerBottom: number
+  readonly viewportWidth: number
   readonly shellWidth: number
-  readonly sidebarWidth: number
-  readonly columns: number
+  readonly authorRailWidth: number
+  readonly filterRailWidth: number
+  readonly railColumns: number
+  readonly articleColumns: number
   readonly overflow: number
 }
 
-/** 验证 T6 锁定的 Hero、内容边界、壳层、侧栏、网格与溢出契约。 */
+/** 验证首页 Hero、内容边界、壳层、三栏、单列文章和溢出契约。 */
 export async function expectDesktopGeometry(page: Page): Promise<void> {
   const hero = page.locator(".public-hero")
   await expect(hero).toBeVisible()
@@ -21,20 +24,26 @@ export async function expectDesktopGeometry(page: Page): Promise<void> {
   await page.getByTestId("hero-scroll-cue").click()
   await expect(hero).toBeHidden()
   await expect(page.locator("#blog-content")).toBeVisible()
+  await expect(page.getByTestId("article-grid")).toBeVisible()
   const geometry = await page.evaluate<DesktopGeometry | null>(() => {
     const header = document.querySelector<HTMLElement>("header[data-state]")
     const content = document.querySelector<HTMLElement>("#blog-content")
     const shell = content?.querySelector<HTMLElement>(".blog-shell")
-    const sidebar = document.querySelector<HTMLElement>(".blog-sidebar")
-    const grid = document.querySelector<HTMLElement>("[data-testid='article-grid']")
-    if (header === null || content === null || shell == null || sidebar === null || grid === null) return null
+    const rails = shell?.querySelector<HTMLElement>(".home-content-grid")
+    const authorRail = rails?.querySelector<HTMLElement>(".home-author-rail")
+    const filterRail = rails?.querySelector<HTMLElement>(".home-filter-rail")
+    const articleList = rails?.querySelector<HTMLElement>("[data-testid='article-grid']")
+    if (header === null || content === null || shell == null || rails == null || authorRail == null || filterRail == null || articleList == null) return null
     return {
       contentTop: content.getBoundingClientRect().top,
       bodyTop: shell.getBoundingClientRect().top,
       headerBottom: header.getBoundingClientRect().bottom,
+      viewportWidth: document.documentElement.clientWidth,
       shellWidth: shell.getBoundingClientRect().width,
-      sidebarWidth: sidebar.getBoundingClientRect().width,
-      columns: getComputedStyle(grid).gridTemplateColumns.split(" ").length,
+      authorRailWidth: authorRail.getBoundingClientRect().width,
+      filterRailWidth: filterRail.getBoundingClientRect().width,
+      railColumns: getComputedStyle(rails).gridTemplateColumns.split(" ").length,
+      articleColumns: getComputedStyle(articleList).gridTemplateColumns.split(" ").length,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }
   })
@@ -42,9 +51,11 @@ export async function expectDesktopGeometry(page: Page): Promise<void> {
   expect(geometry?.contentTop).toBe(0)
   expect(geometry?.bodyTop).toBeGreaterThanOrEqual(geometry?.headerBottom ?? Number.POSITIVE_INFINITY)
   expect(await page.evaluate(() => window.scrollY)).toBe(0)
-  expect(geometry?.shellWidth).toBeLessThanOrEqual(1220)
-  expect(geometry?.sidebarWidth).toBe(300)
-  expect(geometry?.columns).toBe(3)
+  expect(geometry?.shellWidth).toBe(Math.min(1500, (geometry?.viewportWidth ?? 0) - 2 * 24))
+  expect(geometry?.authorRailWidth).toBe(220)
+  expect(geometry?.filterRailWidth).toBe(280)
+  expect(geometry?.railColumns).toBe(3)
+  expect(geometry?.articleColumns).toBe(1)
   expect(geometry?.overflow).toBe(0)
 }
 

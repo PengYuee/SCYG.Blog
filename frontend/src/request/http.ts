@@ -33,7 +33,7 @@ http.interceptors.request.use((config) => {
   if (token === undefined) config.headers.delete("Authorization")
   else config.headers.set("Authorization", `Bearer ${token}`)
   return config
-})
+}, (error: unknown) => { throw error }, { synchronous: true })
 http.interceptors.response.use((response) => response, (error: unknown) => {
   if (axios.isAxiosError(error) && error.response?.status === 401) rejectRequestSession(error.config?.authPolicy ?? "none", error.config?.sessionToken)
   return Promise.reject(normalizeHttpError(error))

@@ -1,4 +1,4 @@
-﻿import { writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { describe, expect, it } from "vitest"
 import { createArticleFeed, type ArticleFeedApi } from "@/stores/article-feed"
 import { buildSearchUrl, searchLoadedArticles } from "@/utils/search"
@@ -8,7 +8,7 @@ import type { ArticleDetail, ArticleListRequest } from "@/types/article"
 /** 单项 T4 QA 结果。 */
 type QaEntry = { readonly expected: string; readonly actual: string; readonly passed: boolean }
 /** T4 QA 文章。 */
-const qaArticle: ArticleDetail = { id: 1, title: "Vue feed", slug: "vue-feed", digest: "Pinia", markdown: "Body", articleTypeId: 2, tagIds: [9], status: 2, support: 0, comment: 0, visited: 4, version: 1, createdAt: "2026-07-11T00:00:00Z", updatedAt: null }
+const qaArticle: ArticleDetail = { id: 1, title: "Vue feed", slug: "vue-feed", digest: "Pinia", markdown: "Body", articleTypeId: 2, articleType: { id: 2, name: "前端", imageUrl: null }, tagIds: [9], status: 2, support: 0, comment: 0, visited: 4, version: 1, createdAt: "2026-07-11T00:00:00Z", updatedAt: null }
 const happyPath = process.env["T4_QA_HAPPY"]
 const failurePath = process.env["T4_QA_FAILURE"]
 

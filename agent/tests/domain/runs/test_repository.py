@@ -14,7 +14,6 @@ from scyg_agent.domain.runs import (
     RuntimeKind,
 )
 from scyg_agent.domain.runs.repository import (
-    CancellationRequest,
     ClaimRequest,
     CompletionRequest,
     InvalidRepositoryInputError,
@@ -90,14 +89,3 @@ def test_completion_accepts_waiting_interaction() -> None:
         GUARD, RunStatus.WAITING_INPUT, pending_interaction_id=InteractionId("int_12345678")
     )
     assert request.pending_interaction_id == InteractionId("int_12345678")
-
-
-def test_cancellation_request_requires_utc() -> None:
-    naive = datetime(2026, 7, 12, tzinfo=None)  # noqa: DTZ001
-    with pytest.raises(InvalidRepositoryInputError, match="requested_at"):
-        _ = CancellationRequest(RunId("run_12345678"), naive)
-
-
-def test_cancellation_request_preserves_identity() -> None:
-    request = CancellationRequest(RunId("run_12345678"), NOW)
-    assert request.run_id == RunId("run_12345678")

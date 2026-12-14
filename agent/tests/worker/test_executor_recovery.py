@@ -7,7 +7,6 @@ import anyio
 import pytest
 
 from scyg_agent.agents.runner import AgentRunOutcome
-from scyg_agent.domain.ports.command_store import CommandSubmission
 from scyg_agent.domain.runs import Run, RunStatus
 from scyg_agent.domain.runs.repository import (
     CancellationRequested,
@@ -59,15 +58,6 @@ class BlockingRunner:
             self.drained.set()
         message = "Blocking runner must be cancelled"
         raise AssertionError(message)
-
-    async def resume(
-        self,
-        run: Run,
-        command: CommandSubmission,
-        lease: RunLease,
-    ) -> AgentRunOutcome:
-        assert command.run_id == run.id
-        return await self.execute(run, lease)
 
 
 @pytest.mark.anyio

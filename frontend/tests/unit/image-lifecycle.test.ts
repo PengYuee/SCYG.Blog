@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
 import { createImageLifecycle, ImageUploadError } from "@/services/image-lifecycle"
-import { createFakeAuthorRepositories } from "@/services/fake-author"
-import type { AuthorArticleRepository, UploadedArticleImage } from "@/services/author-contracts"
+import { createFakeAuthorRepositories } from "../fixtures/fake-author"
+import type { UploadedArticleImage } from "@/services/author-contracts"
+import type { ArticleImageApi } from "@/request/api/article-image"
 import type { MutationGuard } from "@/services/mutation-guard"
 
 /** 创建结构化待提交图片 fixture。 */
@@ -10,8 +11,8 @@ function uploaded(id: string, url: string): UploadedArticleImage {
 }
 
 /** 创建只覆盖图片行为的作者仓储替身。 */
-function repository(upload: (file: File) => Promise<UploadedArticleImage>, remove: (id: string) => Promise<boolean>): AuthorArticleRepository {
-  return { async detail() { throw new ImageUploadError("unused") }, async create() { return true }, async update() { return true }, uploadImage: upload, deleteImage: remove }
+function repository(upload: (file: File) => Promise<UploadedArticleImage>, remove: (id: string) => Promise<boolean>): ArticleImageApi {
+  return { uploadImage: upload, deleteImage: remove }
 }
 const guard: MutationGuard = { async execute(_domain, operation) { return { ok: true, value: await operation() } } }
 const blockedGuard: MutationGuard = { async execute(domain, _operation) { return { ok: false, error: { code: "MUTATION_BLOCKED", domain, reason: "production blocked" } } } }
@@ -43,7 +44,7 @@ describe("image lifecycle", () => {
     // Given: 上传后已随文章提交的图片。
     const remove = vi.fn(async () => true)
     const lifecycle = createImageLifecycle(repository(async () => uploaded("kept-id", "https://fake.local/images/kept.png"), remove), guard)
-    await lifecycle.upload(new File(["x"], "kept.png")); lifecycle.commit()
+    await lifecycle.upload(new File(["x"], "kept.png")); lifecycle.commit(lifecycle.snapshot())
     // When: 页面卸载执行清理。
     await lifecycle.cancel()
     // Then: 已提交远程图片不被删除。
@@ -117,9 +118,51 @@ describe("image lifecycle", () => {
     const successfulUrl = await lifecycle.upload(new File(["a"], "first.png"))
     await expect(lifecycle.upload(new File(["b"], "second.png"))).rejects.toBeInstanceOf(ImageUploadError)
     lifecycle.retainForCancel([successfulUrl])
-    lifecycle.commit()
+    lifecycle.commit(lifecycle.snapshot())
     await lifecycle.cancel()
     // Then: 即使文章保存执行 commit，失败批次成功项仍按独立 id 取消。
     expect(remove).toHaveBeenCalledWith("successful-id")
   })
+})
+
+it("提交只确认本次保存的图片，保存后上传的图片仍由离页清理", async () => {
+  const remove = vi.fn(async () => true)
+  const images = createImageLifecycle(repository(async file => uploaded(file.name, `https://cdn/${file.name}`), remove), guard)
+  await images.upload(new File([], "first"))
+  const snapshot = images.snapshot()
+  await images.upload(new File([], "second"))
+  images.commit(snapshot)
+  await images.cancel()
+  expect(remove.mock.calls).toEqual([["second"]])
+})
+
+it("保存失败释放本次快照，仍接受在途上传，离页可独立取消新图片", async () => {
+  const late = Promise.withResolvers<UploadedArticleImage>()
+  const deleting = Promise.withResolvers<boolean>()
+  const remove = vi.fn(async (id: string) => id === "first" ? deleting.promise : true)
+  const images = createImageLifecycle(repository(async file => file.name === "first"
+    ? uploaded("first", "https://cdn/first") : late.promise, remove), guard)
+  await images.upload(new File([], "first"))
+  const snapshot = images.snapshot()
+  const upload = images.upload(new File([], "second"))
+  const rollback = images.cancelSave(snapshot)
+  late.resolve(uploaded("second", "https://cdn/second"))
+  await expect(upload).resolves.toBe("https://cdn/second")
+  await images.cancel()
+  deleting.resolve(true)
+  expect(await rollback).toBe(true)
+  expect(remove.mock.calls).toEqual([["first"], ["second"]])
+})
+
+it("离页后上传才成功且取消失败时报告清理失败", async () => {
+  const late = Promise.withResolvers<UploadedArticleImage>()
+  const notify = vi.fn()
+  const remove = vi.fn(async () => false)
+  const images = createImageLifecycle(repository(() => late.promise, remove), guard, notify)
+  const upload = images.upload(new File([], "late"))
+  await images.cancel()
+  late.resolve(uploaded("late", "https://cdn/late"))
+  await expect(upload).rejects.toBeInstanceOf(ImageUploadError)
+  expect(remove).toHaveBeenCalledWith("late")
+  expect(notify).toHaveBeenCalledOnce()
 })

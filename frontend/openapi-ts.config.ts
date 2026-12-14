@@ -11,6 +11,13 @@ export default defineConfig({
       requests: false,
       responses: false,
       $resolvers: {
+        string(ctx) {
+          const { maxLength } = ctx.schema
+          if (maxLength === undefined || maxLength > 500) return
+          // OpenAPI 按 Unicode 码点计数，Zod 的字符串 max 按 UTF-16 单元计数。
+          ctx.nodes.maxLength = ({ chain, $ }) =>
+            chain.current.attr("regex").call($.regexp(`^[\\s\\S]{0,${maxLength}}$`, "u"))
+        },
         /** 保持现有 JSON number 领域契约，并由 Zod int 拒绝不安全整数。 */
         number(ctx) {
           if (ctx.schema.format !== "int64") return

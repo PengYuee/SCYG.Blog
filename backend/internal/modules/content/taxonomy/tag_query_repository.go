@@ -14,7 +14,7 @@ type tagProjectionRow struct {
 	UpdatedAt *time.Time `gorm:"column:updated_at"`
 }
 
-func (repo *repository) listTags(ctx context.Context, name string, page, size int, sortKey string) ([]tagEntity, int64, error) {
+func (repo *Repository) listTags(ctx context.Context, name string, page, size int, sortKey string) ([]TagResult, int64, error) {
 	order, err := taxonomyOrder(sortKey)
 	if err != nil {
 		return nil, 0, err
@@ -32,13 +32,21 @@ func (repo *repository) listTags(ctx context.Context, name string, page, size in
 	if err := query.Select(columns).Order(order).Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
 		return nil, 0, translateDatabase(err)
 	}
-	result := make([]tagEntity, 0, len(rows))
-	for _, row := range rows {
-		entity, err := entityFromTagProjection(row)
-		if err != nil {
-			return nil, 0, err
-		}
-		result = append(result, entity)
+	items, err := tagResults(rows)
+	if err != nil {
+		return nil, 0, err
 	}
-	return result, total, nil
+	return items, total, nil
+}
+
+func (repo *Repository) tagsByIDs(ctx context.Context, ids []int64) ([]TagResult, error) {
+	if len(ids) == 0 {
+		return []TagResult{}, nil
+	}
+	var rows []tagProjectionRow
+	if err := repo.db.WithContext(ctx).Table("tags").Select("id, name, version, created_at, updated_at").Where("id IN ? AND is_deleted = false", ids).Order("id").Scan(&rows).Error; err != nil {
+		return nil, translateDatabase(err)
+	}
+	items, err := tagResults(rows)
+	return items, stable(err)
 }

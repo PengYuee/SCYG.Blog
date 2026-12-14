@@ -8,6 +8,7 @@ from scyg_agent.domain.runs import ContentScope, UserId
 from .contracts import Capability, RecipeId
 from .execution import ExecutionDispatch
 from .public_policy import PublicAttemptBudget
+from .recipes import default_recipe_registry
 
 MAX_LOCALE_LENGTH = 32
 
@@ -51,25 +52,11 @@ class AgentRequestContext:
             self.capability is not Capability.SEARCH or self.public_budget is None
         ):
             raise InvalidAgentContextError
-        expected = {
-            Capability.SEARCH: RecipeId.SEARCH_V1,
-            Capability.WRITE: RecipeId.WRITING_V1,
-            Capability.POLISH: RecipeId.POLISH_V1,
-            Capability.CHAT: RecipeId.CHAT_V1,
-        }[self.capability]
-        if self.recipe_id is not expected or self.recipe_version != "v1":
+        recipe = default_recipe_registry().for_capability(self.capability)
+        if self.recipe_id is not recipe.recipe_id or self.recipe_version != recipe.version:
             raise InvalidAgentContextError
         if not self.locale or len(self.locale) > MAX_LOCALE_LENGTH:
             raise InvalidAgentContextError
 
 
-@dataclass(frozen=True, slots=True)
-class AgentInterrupt:
-    """Framework-independent approval interruption exposed to the application."""
-
-    interaction_id: str
-    recipe_id: RecipeId
-    reason: str
-
-
-__all__ = ["AgentInterrupt", "AgentRequestContext", "Quality"]
+__all__ = ["AgentRequestContext", "Quality"]

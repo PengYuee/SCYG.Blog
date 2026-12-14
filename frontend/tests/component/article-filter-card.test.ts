@@ -40,7 +40,7 @@ describe("sidebar article filters", () => {
   it("returns focus to a visible option after clearing a late collapsed selection", async () => {
     // Given: 最后一项被选中，取消按钮获得焦点。
     const wrapper = mount(ArticleFilterCard, { attachTo: document.body, props: { kind: "category", items, selectedId: 30 } })
-    wrapper.get(".filter-clear").element.focus()
+    wrapper.get<HTMLElement>(".filter-clear").element.focus()
 
     // When: 父级应用取消结果。
     await wrapper.get(".filter-clear").trigger("click")
@@ -57,7 +57,7 @@ describe("sidebar article filters", () => {
   it("restores the activated option after reordering without focusing unrelated route changes", async () => {
     // Given: 第二个分类通过键盘获得焦点。
     const wrapper = mount(ArticleFilterCard, { attachTo: document.body, props: { kind: "category", items } })
-    const option = wrapper.get('[data-filter-id="2"]')
+    const option = wrapper.get<HTMLElement>('[data-filter-id="2"]')
     option.element.focus()
 
     // When: 应用该选项并将它移到第一位。
@@ -95,9 +95,9 @@ describe("sidebar article filters", () => {
   it("preserves the currently focused option when an unapplied selection is superseded", async () => {
     // Given: 选择第二项后父级没有应用，用户已移到第四项。
     const wrapper = mount(ArticleFilterCard, { attachTo: document.body, props: { kind: "category", items, selectedId: 1 } })
-    wrapper.get('[data-filter-id="2"]').element.focus()
+    wrapper.get<HTMLElement>('[data-filter-id="2"]').element.focus()
     await wrapper.get('[data-filter-id="2"]').trigger("click")
-    wrapper.get('[data-filter-id="4"]').element.focus()
+    wrapper.get<HTMLElement>('[data-filter-id="4"]').element.focus()
 
     // When: 外部路由应用了第三项。
     await wrapper.setProps({ selectedId: 3 })
@@ -111,7 +111,7 @@ describe("sidebar article filters", () => {
   it("does not reclaim focus moved outside before a selection is applied", async () => {
     // Given: 用户激活第二项后，在父级应用前把焦点移到其他控件。
     const wrapper = mount(ArticleFilterCard, { attachTo: document.body, props: { kind: "tag", items } })
-    wrapper.get('[data-filter-id="2"]').element.focus()
+    wrapper.get<HTMLElement>('[data-filter-id="2"]').element.focus()
     await wrapper.get('[data-filter-id="2"]').trigger("click")
     const outside = document.createElement("button")
     document.body.append(outside)

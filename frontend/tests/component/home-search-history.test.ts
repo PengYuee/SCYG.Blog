@@ -47,6 +47,7 @@ it.each(["mode", "history", "destination", "overlap"])("respects %s navigation w
       const modeEntered = Promise.withResolvers<void>()
       router.beforeEach((to) => {
         if (to.path === "/" && to.query["mode"] === undefined) { modeEntered.resolve(); return modeGate.promise }
+        return true
       })
       await wrapper.get('[aria-label="搜索方式"] button:nth-child(1)').trigger("click")
       await modeEntered.promise

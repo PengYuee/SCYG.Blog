@@ -7,7 +7,7 @@ func (service *Service) GetPublicArticleType(ctx context.Context, query GetPubli
 	if err := parseID(query.ID, "article_type_id"); err != nil {
 		return PublicArticleTypeResult{}, err
 	}
-	row, err := service.repo.internal().findPublicArticleType(ctx, query.ID)
+	row, err := service.repo.findPublicArticleType(ctx, query.ID)
 	if err != nil {
 		return PublicArticleTypeResult{}, stable(err)
 	}
@@ -23,7 +23,7 @@ func (service *Service) ListPublicArticleTypes(ctx context.Context, query ListPu
 	if err := validPublicPage(query.Page, query.PageSize); err != nil {
 		return PublicArticleTypePage{}, err
 	}
-	rows, total, err := service.repo.internal().listPublicArticleTypes(ctx, query.Name, query.Page, query.PageSize)
+	rows, total, err := service.repo.listPublicArticleTypes(ctx, query.Name, query.Page, query.PageSize)
 	if err != nil {
 		return PublicArticleTypePage{}, stable(err)
 	}
@@ -42,7 +42,7 @@ func (service *Service) GetPublicTag(ctx context.Context, query GetPublicTag) (P
 	if err := parseID(query.ID, "tag_id"); err != nil {
 		return PublicTagResult{}, err
 	}
-	row, err := service.repo.internal().findPublicTag(ctx, query.ID)
+	row, err := service.repo.findPublicTag(ctx, query.ID)
 	if err != nil {
 		return PublicTagResult{}, stable(err)
 	}
@@ -58,7 +58,7 @@ func (service *Service) ListPublicTags(ctx context.Context, query ListPublicTags
 	if err := validPublicPage(query.Page, query.PageSize); err != nil {
 		return PublicTagPage{}, err
 	}
-	rows, total, err := service.repo.internal().listPublicTags(ctx, query.Name, query.Page, query.PageSize)
+	rows, total, err := service.repo.listPublicTags(ctx, query.Name, query.Page, query.PageSize)
 	if err != nil {
 		return PublicTagPage{}, stable(err)
 	}

@@ -93,16 +93,6 @@ INPUT_SCHEMA_VERSION = "v1"
 OUTPUT_SCHEMA_VERSION = "v1"
 
 
-def recipe_for_capability(capability: Capability) -> RecipeId:
-    """Resolve the server-owned recipe for a public capability."""
-    return {
-        Capability.SEARCH: RecipeId.SEARCH_V1,
-        Capability.WRITE: RecipeId.WRITING_V1,
-        Capability.POLISH: RecipeId.POLISH_V1,
-        Capability.CHAT: RecipeId.CHAT_V1,
-    }[capability]
-
-
 def input_payload(value: CapabilityInput) -> dict[str, object]:
     """Return the canonical JSON-compatible input snapshot."""
     payload = value.model_dump(mode="json")
@@ -120,24 +110,6 @@ def input_digest(value: CapabilityInput) -> str:
         input_payload(value), ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-
-class InvalidCapabilityInputError(ValueError):
-    """Raised when a public capability is paired with the wrong input."""
-
-
-def validate_capability_input(capability: Capability, value: CapabilityInput) -> CapabilityInput:
-    """Require the closed capability/input pairing before recipe resolution."""
-    expected = {
-        Capability.SEARCH: SearchInput,
-        Capability.WRITE: WritingInput,
-        Capability.POLISH: PolishInput,
-        Capability.CHAT: ChatInput,
-    }[capability]
-    if type(value) is not expected:
-        reason = f"{capability.value} requires {expected.__name__}"
-        raise InvalidCapabilityInputError(reason)
-    return value
 
 
 class ArticleEvidence(ContractModel):
@@ -185,20 +157,6 @@ CapabilityOutput = SearchResponse | ArticleDraft | PolishResponse | ChatResponse
 
 class InvalidCapabilityOutputError(ValueError):
     """Raised when a capability produces the wrong structured output."""
-
-
-def validate_capability_output(capability: Capability, value: CapabilityOutput) -> CapabilityOutput:
-    """Require the closed capability/output pairing at the Runner boundary."""
-    expected = {
-        Capability.SEARCH: SearchResponse,
-        Capability.WRITE: ArticleDraft,
-        Capability.POLISH: PolishResponse,
-        Capability.CHAT: ChatResponse,
-    }[capability]
-    if type(value) is not expected:
-        reason = f"{capability.value} requires {expected.__name__}"
-        raise InvalidCapabilityOutputError(reason)
-    return value
 
 
 def output_payload(value: CapabilityOutput) -> dict[str, object]:
@@ -357,11 +315,3 @@ class ApprovalReply(ContractModel):
     interaction_id: Annotated[str, Field(min_length=1, max_length=128)]
     decision: ApprovalDecision
     feedback: Annotated[str, Field(max_length=16_000)] = ""
-
-
-CapabilityContract = (
-    tuple[Literal[Capability.SEARCH], SearchInput, SearchResponse]
-    | tuple[Literal[Capability.WRITE], WritingInput, ArticleDraft]
-    | tuple[Literal[Capability.POLISH], PolishInput, PolishResponse]
-    | tuple[Literal[Capability.CHAT], ChatInput, ChatResponse]
-)

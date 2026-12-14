@@ -4,6 +4,19 @@
 
 本文供写作台维护者和后端开发者理解一次图片从上传到回收的完整流程。文章状态、版本和保存规则见 [articles.md](articles.md)，登录与会话见 [authentication.md](authentication.md)。分类 `image` 配图是另一种 URL 字段，其规则见 [taxonomy.md](taxonomy.md)；它不通过本页的正文引用表绑定。正文图片也不是文章封面字段，更不是对象存储上传接口：当前 Blob 实现是后端持有的本地文件系统。
 
+## 目录
+
+- [一次正常写作流程](#一次正常写作流程)
+- [上传成功究竟完成了什么](#上传成功究竟完成了什么)
+- [图片状态与时间边界](#图片状态与时间边界)
+- [正文如何成为真实引用](#正文如何成为真实引用)
+- [谁能读取媒体](#谁能读取媒体)
+- [取消编辑、未保存草稿与最后引用](#取消编辑未保存草稿与最后引用)
+  - [前端如何收尾](#前端如何收尾)
+- [后台如何安全删除文件](#后台如何安全删除文件)
+- [失败语义与数据归属](#失败语义与数据归属)
+- [源码与验证入口](#源码与验证入口)
+
 ## 一次正常写作流程
 
 1. 作者登录，在编辑器选择 JPEG 或 PNG。前端以仅含一个 `file` 的 multipart 请求调用 `POST /api/v1/manage/article-images`，上传和取消都携带作者 Bearer。
@@ -94,7 +107,7 @@ stateDiagram-v2
 4. 在同一事务中，以文章级事务 advisory lock 串行化引用替换，再按稳定 ID 顺序锁定旧／新图片行；有 cleanup token 的行不参与绑定。校验 owner 和可提交状态，替换引用，持久化新状态，并对移除项重新计数。
 5. 任一环节失败，文章更新、引用和图片状态整体回滚。Blob 预检和所有文件 I/O 都在事务外，不持数据库事务等待磁盘。
 
-创建文章使用相同的“预检在外、文章与引用同事务”边界。`ArticleResponses` 在该事务中装配写响应；内部带 `operation_id` 的 `ArticleOperations` 还在同一事务里记录成功账本，成功重放优先于此前的预备错误，不重新提交图片。文章操作幂等的完整规则归 [articles.md](articles.md)。
+创建文章同样在事务外预检，在同一事务内保存文章和引用。REST 的 `ArticleCommands` 在提交前装配分类摘要。内部带 `operation_id` 的 `ArticleOperations` 则在写入事务里记录成功账本，成功重放优先于此前的预备错误，不重新提交图片。文章操作幂等的完整规则见[文章管理](articles.md)。
 
 依据：[ArticleImages](../../backend/internal/modules/content/application/article_images.go)、[文章预览与条件保存](../../backend/internal/modules/content/article/article_service.go)、[引用状态替换](../../backend/internal/modules/content/image/image_reference_service.go)、[引用锁与关联持久化](../../backend/internal/modules/content/image/image_reference_repository.go)、[ArticleOperations](../../backend/internal/modules/content/application/article_operations.go)。
 
@@ -132,8 +145,9 @@ stateDiagram-v2
 
 - 本地 `blob:` 预览独立跟踪，上传成功只释放该文件自己的预览；离页时释放剩余本地对象 URL。
 - 多文件批次中有任一上传失败，编辑器不插入该批的 URL；已上传成功部分由 `retainForCancel` 保留，之后文章即使保存成功，这些未插入项仍等待取消。
-- 文章保存成功后 `commit()` 移除普通待取消项，仅保留上述失败批次成功项。它不会重新解析 Markdown，也不会替服务器把所有上传记录变为 committed；已上传但保存正文实际未引用的图片仍是 pending，最终靠 TTL 回收。
-- 保存请求失败或被 mutation guard 拦截时，以及组件卸载时，对仍跟踪的图片 ID 执行取消；使用 `Promise.allSettled`，单项失败不妨碍其余取消。跟踪集合在发起取消时清空，失败项不会在同一实例内无限重试，而是提示“临时图片将由服务端过期清理”。
+- 正在上传的图片批次结束后才能提交文章。保存开始时记录待处理图片 ID。保存成功后 `commit()` 只结束该快照中普通图片的跟踪，保留失败批次中的成功项。保存请求发出后新上传的图片仍属于当前编辑会话。
+- 保存被明确拒绝或被写入守卫拦截时，只取消该次快照中的图片。保存结果不明时先保留图片。[读取服务端文章](articles.md#保存结果核对)期间不能开始新上传。若结果不明的提交经核对后被采用，且读回正文与提交正文一致，前端按保存成功处理原快照。读回同一篇已归档文章时也适用这条规则。
+- 离页时取消剩余图片。主动退出时，编辑器先用当前会话发出取消请求，再[清除本地会话](authentication.md#主动退出)。若编辑器已卸载才收到上传成功响应，仍会尝试按 ID 取消。单项失败不妨碍其余取消，失败时提示“临时图片将由服务端过期清理”。
 
 保存失败会保留文章草稿，但已经成功取消的图片 URL 可能仍在草稿正文中；取消后的 orphaned URL 不能读取，宽限期内仍可能由同 owner 的后续保存重新绑定。这不能当成“草稿保留便保证远程图片一直可预览”。编辑器卸载清理也是尽力执行，浏览器中断、网络失败或未收到上传成功响应时，以服务端 TTL 为最终兜底。
 
@@ -143,7 +157,7 @@ stateDiagram-v2
 
 **文章软删除当前不会移除图片引用。** [article.Service.Delete](../../backend/internal/modules/content/article/article_service.go) 只保存文章删除状态，没有调用图片工作流；软删除也不会触发数据库外键的物理 `ON DELETE CASCADE`。残留引用仍参与计数，图片继续 committed，不会因为所属文章软删除自动进入清理候选，媒体仍可公开读取。发布和归档同样不重写图片引用。需要理解的当前边界是“最后一条数据库引用被正文保存移除”，不是“最后一篇公开文章消失”。
 
-前端流程依据：[编辑器批量上传](../../frontend/src/components/editor/RichMarkdownEditor.vue)、[文章保存及卸载处理](../../frontend/src/views/author/ArticleEditorView.vue)。
+前端流程依据：[编辑器批量上传](../../frontend/src/components/editor/RichMarkdownEditor.vue)、[文章保存及卸载处理](../../frontend/src/components/editor/ArticleEditorSession.vue)。
 
 ## 后台如何安全删除文件
 

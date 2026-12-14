@@ -2,6 +2,16 @@
 
 本文面向作者及内容模块维护者，说明如何维护文章使用的分类／标签、为什么公共筛选项与管理列表不同，以及何时允许删除。文章发布与版本规则见[文章](articles.md)，正文图片上传与绑定见[正文图片](article-images.md)。完整 HTTP 字段与路径以 [OpenAPI](../../backend/api/openapi.yaml) 为准。
 
+## 目录
+
+- [建立并使用一个分类或标签](#建立并使用一个分类或标签)
+- [公共筛选投影与管理字典不是同一份列表](#公共筛选投影与管理字典不是同一份列表)
+- [名称、menu 与图片的含义](#名称menu-与图片的含义)
+- [版本、删除限制与并发引用](#版本删除限制与并发引用)
+- [失败后处理与数据归属](#失败后处理与数据归属)
+  - [字典读取失败时如何保存文章](#字典读取失败时如何保存文章)
+- [源码与验证入口](#源码与验证入口)
+
 ## 建立并使用一个分类或标签
 
 1. [登录作者会话](authentication.md)，进入 `/author/taxonomy`，或在文章编辑器的分类／标签设置中维护字典。
@@ -10,9 +20,9 @@
 4. 修改名称使用当前资源版本。改名不改变 ID，不需要逐篇迁移文章；后续读取通过现有分类或标签取得新名称。分类的图片和菜单值由管理 API 创建／PATCH，当前作者页面只提供名称管理，不能把 API 能力当作页面已有配图编辑器。
 5. 删除前，先迁走仍在使用的分类，或从文章中去除待删标签；只有不存在未删除文章引用时才能删除。删除后没有业务恢复入口。
 
-作者页面创建分类时发送 `image: null`，并以当前分类选项数量加一设置 `menu`；这只是当前 UI 的创建策略，不是服务端保证的全局连续编号。文章编辑器创建成功后会选中新资源；它会协调刷新结果，避免一次陈旧刷新把刚创建的分类／标签丢掉。删除成功时仅清除受影响的本地选择，不替作者选另一个分类。
+作者页面创建分类时发送 `image: null`，并以当前分类选项数量加一设置 `menu`，上限为 32767；这只是当前 UI 的创建策略，不是服务端保证的全局连续编号。文章编辑器创建成功后会选中新资源；它会协调刷新结果，避免一次陈旧刷新把刚创建的分类／标签丢掉。删除成功时仅清除受影响的本地选择，不替作者选另一个分类。
 
-页面入口见 [TaxonomyView.vue](../../frontend/src/views/author/TaxonomyView.vue)、[ArticleEditorView.vue](../../frontend/src/views/author/ArticleEditorView.vue) 与 [use-article-tag-management.ts](../../frontend/src/composables/use-article-tag-management.ts)；真实管理请求和版本传递见 [article-type.ts](../../frontend/src/request/api/article-type.ts)、[tag.ts](../../frontend/src/request/api/tag.ts)。
+[字典页](../../frontend/src/views/author/TaxonomyView.vue) 和[文章编辑器](../../frontend/src/components/editor/ArticleEditorSession.vue) 通过 [use-author-taxonomy.ts](../../frontend/src/composables/use-author-taxonomy.ts) 共享写入与冲突处理。真实管理请求和版本传递见 [article-type.ts](../../frontend/src/request/api/article-type.ts)、[tag.ts](../../frontend/src/request/api/tag.ts)。
 
 ## 公共筛选投影与管理字典不是同一份列表
 
@@ -28,7 +38,7 @@
 
 公开资源不返回管理版本字段和菜单值；公开详情 ETag 来自该字典项自身版本，文章引用数量变化不等于一次字典编辑。不要把公开计数理解成持久写入分类／标签的计数列。
 
-公开投影见 [public_query_repository.go](../../backend/internal/modules/content/taxonomy/public_query_repository.go) 的 `publicArticleTypeQuery`、`publicTagQuery`，管理查询见 [article_type_query_repository.go](../../backend/internal/modules/content/taxonomy/article_type_query_repository.go)、[tag_query_repository.go](../../backend/internal/modules/content/taxonomy/tag_query_repository.go)。HTTP 公开／管理分流见 [article_type_handler.go](../../backend/internal/transport/rest/content/article_type_handler.go)、[tag_handler.go](../../backend/internal/transport/rest/content/tag_handler.go)；内部管理授权入口见 [management_query_service.go](../../backend/internal/modules/content/taxonomy/management_query_service.go)。
+公开统计见 [public_query_repository.go](../../backend/internal/modules/content/taxonomy/public_query_repository.go)，它与文章列表、详情共用[公开文章条件](../../backend/internal/modules/content/internal/articlevisibility/public_article_predicate.go)。管理查询和内部授权入口分别见[分类查询](../../backend/internal/modules/content/taxonomy/article_type_query_service.go)、[标签查询](../../backend/internal/modules/content/taxonomy/tag_query_service.go)。HTTP 公开／管理分流见 [article_type_handler.go](../../backend/internal/transport/rest/content/article_type_handler.go)、[tag_handler.go](../../backend/internal/transport/rest/content/tag_handler.go)。
 
 默认 HTTP 管理接口要求作者认证；当前真正装配的 `ContextAuthorizer` 只验证上下文中有 Principal，不检查角色、action、resource 或文章 owner。因此这些字典没有按作者分区，不能从“作者工作区”推导私有分类权限。通用身份边界见[作者登录与会话](authentication.md)。
 
@@ -77,7 +87,7 @@ HTTP 修改和删除都要求强 `If-Match`，例如 `"2"`。缺失返回 `428`�
 
 ## 失败后处理与数据归属
 
-后端 taxonomy feature 拥有 `article_types`、`tags` 的写入及公开／管理查询；文章 feature 拥有 `articles`、`article_tags` 的内容和关联写入。文章与分类摘要的跨 feature 一致性由应用层 `ArticleResponses` 协调，详见[文章](articles.md)。前端持有选项、选择值和版本，不能用本地删选项代替服务端删除，也不能把保存前的选择当作已建立引用。
+后端 taxonomy feature 拥有 `article_types`、`tags` 的写入及公开／管理查询；文章 feature 拥有 `articles`、`article_tags` 的内容和关联写入。`ArticleQueries` 和 `ArticleCommands` 分别保证查询和写入时文章与分类摘要一致，详见[文章](articles.md)。前端持有选项、选择值和版本，不能用本地删选项代替服务端删除，也不能把保存前的选择当作已建立引用。
 
 | 失败 | 应如何处理 |
 | --- | --- |
@@ -88,7 +98,17 @@ HTTP 修改和删除都要求强 `If-Match`，例如 `"2"`。缺失返回 `428`�
 | `412`／`428` | 取得当前版本，重新确认后再修改／删除，不能静默替换版本并重放破坏操作 |
 | 网络失败或 `500` | 先读回确认当前资源；字典 HTTP 写入没有成功重放 key，不能把客户端失败等同于没执行 |
 
-文章编辑器的标签删除失败会保留标签与选择；版本过期时刷新目标版本，要求下一次操作基于最新状态。分类名称修改在编辑器和字典页也有 `404`／`412` 刷新协调。不同页面的错误交互实现不完全相同，不应把某个编辑器的冲突提示概括成所有字典操作均自动恢复。服务端的版本和引用限制始终是最终结果来源。HTTP 稳定错误映射见 [problem.go](../../backend/internal/transport/rest/content/problem.go)。
+编辑器和字典页共用[管理字典读取逻辑](../../frontend/src/composables/author-dictionary.ts)。相同 ID 只显示一次，保留较新版本。修改或删除遇到版本冲突时，先刷新列表；若未找到目标或版本不够新，再按 ID 查询详情。仅凭分页列表中缺少某一行，不能认定该项已删除。
+
+改名冲突后显示最新名称，请核对后再修改。删除冲突后必须从刷新后的条目重新发起删除，编辑器中直接删除标签也需要重新点击。若写入结果不明，先核对最新字典，再决定是否重新操作。服务端的版本和引用限制见 [HTTP 错误映射](../../backend/internal/transport/rest/content/problem.go)。
+
+### 字典读取失败时如何保存文章
+
+创建后无法确认结果时，提示中会显示提交的名称。修改或删除后读取失败时，提示中会显示原名称和 ID。点击“重新读取”只查询，不会再次创建、改名或删除。若登录已失效，请在另一个标签页登录后返回重试。
+
+- **未选中出错项**：可继续选用其他已加载的分类和标签，保存文章无需等待无关条目恢复。重新读取成功前，不能继续增删改字典。
+- **已选中出错项**：先重新读取，或改选分类、取消勾选相应标签。若已选标签不在列表中，可按编号移除。缺少有效分类或仍有无法核实的已选项时，不能保存文章。
+- **正在保存文章**：等保存结束后再重试读取或修改字典。单纯读取字典不会阻止离页或退出。
 
 ## 源码与验证入口
 
@@ -97,6 +117,6 @@ HTTP 修改和删除都要求强 `If-Match`，例如 `"2"`。缺失返回 `428`�
 - [taxonomy_integration_test.go](../../backend/internal/modules/content/taxonomy/taxonomy_integration_test.go)：`Test_TaxonomyService_Postgres_preservesConstraintsAndDeletionRules` 覆盖重名、引用限制、软删除文章不再阻止删除；`Test_TaxonomyService_Postgres_publicQueriesCountOnlyPublishedArticles` 覆盖公开计数与可见范围。
 - [taxonomy_test.go](../../backend/internal/modules/content/taxonomy/taxonomy_test.go)：排序白名单、数据映射及数据库错误分类。
 - [article_type_handler_test.go](../../backend/internal/transport/rest/content/article_type_handler_test.go)、[public_query_handler_test.go](../../backend/internal/transport/rest/content/public_query_handler_test.go)：管理分类响应、图片 PATCH presence 和公共查询契约。
-- [article_responses_integration_test.go](../../backend/internal/modules/content/application/article_responses_integration_test.go)：文章分类摘要装配及失败回滚；分类／标签引用的并发保护具体实现以上述 repository 共享锁／更新锁为准，不能把顺序集成用例说成已覆盖全部并发时序。
+- [article_commands_integration_test.go](../../backend/internal/modules/content/application/article_commands_integration_test.go)：文章分类摘要装配及失败回滚；分类／标签引用的并发保护具体实现以上述 repository 共享锁／更新锁为准，顺序集成用例未覆盖全部并发时序。
 - [article-editor-tag-management.test.ts](../../frontend/tests/component/article-editor-tag-management.test.ts)：创建刷新协调、删除失败保留选择、版本过期后使用新版本及重复交互门禁。
 - [article-type-dropdown.test.ts](../../frontend/tests/component/article-type-dropdown.test.ts)、[article-settings.test.ts](../../frontend/tests/component/article-settings.test.ts)：编辑器分类与标签控件入口。执行环境和命令见[前端开发指南](../services/frontend/development.md)与[后端开发指南](../services/backend/guides/backend-development.md)。

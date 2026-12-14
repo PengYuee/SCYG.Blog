@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/internal/articlevisibility"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/persistence"
 )
 
@@ -13,7 +14,7 @@ func statusToDB(status Status) (int16, error) {
 	case StatusDraft:
 		return 1, nil
 	case StatusPublished:
-		return 2, nil
+		return articlevisibility.PublishedStatus, nil
 	case StatusArchived:
 		return 3, nil
 	default:
@@ -25,7 +26,7 @@ func statusFromDB(status int16) (Status, error) {
 	switch status {
 	case 1:
 		return StatusDraft, nil
-	case 2:
+	case articlevisibility.PublishedStatus:
 		return StatusPublished, nil
 	case 3:
 		return StatusArchived, nil

@@ -19,7 +19,7 @@ test("三个 Edge 桌面视口满足布局、性能与无障碍契约", async ({
   await gotoReady(page, "/", page.locator("#hero-profile-name"))
   const readyElapsedMs = Date.now() - startedAt
 
-  // Then: T6 几何、横向边界、中文排版和宽松导航预算全部稳定。
+  // Then: 首页三栏几何、横向边界、中文排版和导航预算全部稳定。
   await expectDesktopGeometry(page)
   await expectCjkUnclipped(page.locator("h1, h2, button, input, select").filter({ visible: true }))
   expect(readyElapsedMs).toBeLessThan(navigationCeilingMs)

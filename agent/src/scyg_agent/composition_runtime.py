@@ -9,7 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from scyg_agent.adapters.blog_grpc import BlogGrpcClient
 from scyg_agent.adapters.langgraph.checkpointer import CheckpointStore
 from scyg_agent.adapters.vector_resource import open_vector_store
-from scyg_agent.agents.production import LangChainAgentRunner, create_langchain_agent_runner
+from scyg_agent.agents.factory import create_langchain_agent_runner
+from scyg_agent.agents.production import LangChainAgentRunner
 from scyg_agent.agents.rag_search import RagSearch
 from scyg_agent.article_index_markdown import index_fingerprint
 from scyg_agent.config import ApplicationSettings

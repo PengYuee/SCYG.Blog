@@ -1,4 +1,4 @@
-import { AxiosHeaders, type AxiosError, type AxiosResponse } from "axios"
+import { AxiosError, AxiosHeaders, type AxiosResponse } from "axios"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { configureAuthTokenProvider, configureHttp, configureUnauthorizedHandler, HttpRequestError, http, normalizeHttpError } from "@/request/http"
 
@@ -55,14 +55,7 @@ describe("HTTP error characterization", () => {
   it("normalizes an Axios response message before transport fallbacks", () => {
     // Given: Axios returned a structured backend error response.
     const response = { status: 422, data: { message: "invalid article" } } satisfies Pick<AxiosResponse, "status" | "data">
-    const axiosError = {
-      name: "AxiosError",
-      message: "Request failed",
-      code: "ERR_BAD_REQUEST",
-      isAxiosError: true,
-      response,
-      toJSON: () => ({}),
-    } satisfies Partial<AxiosError> & { readonly isAxiosError: true }
+    const axiosError = responseError(response)
 
     // When: the response interceptor normalizes the rejection.
     const error = normalizeHttpError(axiosError)
@@ -82,9 +75,9 @@ describe("HTTP error characterization", () => {
         instance: "/api/v1/manage/articles/7",
         requestId: "req-1",
         errors: {},
-      } satisfies Pick<AxiosResponse, "status" | "data">
+      }
     } satisfies Pick<AxiosResponse, "status" | "data">
-    const axiosError = { name: "AxiosError", message: "Request failed", code: "ERR_BAD_REQUEST", isAxiosError: true, response, toJSON: () => ({}) } satisfies Partial<AxiosError> & { readonly isAxiosError: true }
+    const axiosError = responseError(response)
 
     const error = normalizeHttpError(axiosError)
 
@@ -102,3 +95,10 @@ describe("HTTP error characterization", () => {
     expect(error).toMatchObject({ message: "请求发生未知错误", status: undefined, code: "UNKNOWN", cause })
   })
 })
+
+function responseError(response: Pick<AxiosResponse, "status" | "data">) {
+  const config = { headers: new AxiosHeaders() }
+  return new AxiosError("Request failed", "ERR_BAD_REQUEST", config, undefined, {
+    ...response, config, headers: new AxiosHeaders(), statusText: "Request failed",
+  })
+}

@@ -281,16 +281,20 @@ async def test_terminal_commit_replays_identical_terminal(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("status", [RunStatus.FAILED, RunStatus.CANCELLED])
 async def test_terminal_commit_rejects_different_existing_terminal(
     monkeypatch: pytest.MonkeyPatch,
+    status: RunStatus,
 ) -> None:
-    row = _record(RunStatus.FAILED)
+    row = _record(status, cancellation_requested=status is RunStatus.CANCELLED)
     script = ScriptedSession([FakeResult(), FakeResult(row)])
     committer = PostgreSQLTerminalCommitter(async_sessionmaker(), "agent_events")
 
     result = await committer.commit_in_session(session(monkeypatch, script), _request())
 
     assert isinstance(result, TerminalStateConflict)
+    assert row.status == status.value
+    assert not script.added
 
 
 def test_terminal_request_rejects_cross_run_revision_and_event_kind() -> None:

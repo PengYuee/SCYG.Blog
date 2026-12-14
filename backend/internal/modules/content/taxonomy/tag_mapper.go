@@ -29,15 +29,23 @@ func entityFromTag(row tagModel) (tagEntity, error) {
 	return tagEntity{ID: row.ID, Name: name, Version: uint64(row.Version), CreatedAt: row.CreatedAt.UTC(), Modified: row.EffectiveUpdatedAt(), DeletedAt: nullableTimeValue(row.DeletedAt)}, nil
 }
 
-func entityFromTagProjection(row tagProjectionRow) (tagEntity, error) {
-	if err := parseID(row.ID, "tag_id"); err != nil || row.Version <= 0 || row.CreatedAt.IsZero() {
-		return tagEntity{}, ErrInvalidData
+func tagResults(rows []tagProjectionRow) ([]TagResult, error) {
+	items := make([]TagResult, len(rows))
+	for i, row := range rows {
+		if err := parseID(row.ID, "tag_id"); err != nil || row.Version <= 0 || row.CreatedAt.IsZero() {
+			return nil, ErrInvalidData
+		}
+		name, err := parseName(row.Name)
+		if err != nil {
+			return nil, ErrInvalidData
+		}
+		items[i] = TagResult{
+			ID: row.ID, Name: name, Version: uint64(row.Version),
+			CreatedAt:  row.CreatedAt.UTC(),
+			ModifiedAt: persistence.EffectiveUpdatedAt(row.CreatedAt, row.UpdatedAt),
+		}
 	}
-	name, err := parseName(row.Name)
-	if err != nil {
-		return tagEntity{}, ErrInvalidData
-	}
-	return tagEntity{ID: row.ID, Name: name, Version: uint64(row.Version), CreatedAt: row.CreatedAt.UTC(), Modified: persistence.EffectiveUpdatedAt(row.CreatedAt, row.UpdatedAt)}, nil
+	return items, nil
 }
 
 func tagResult(entity tagEntity) TagResult {

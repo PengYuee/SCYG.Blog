@@ -1,5 +1,7 @@
 # SCYG Agent 架构
 
+**目录**：[范围与当前状态](#范围与当前状态) · [组件与数据归属](#组件与数据归属) · [当前执行链路](#当前执行链路) · [只读工具与语义检索](#只读工具与语义检索) · [修改与验证入口](#修改与验证入口)
+
 ## 范围与当前状态
 
 本文依据组合根、传输层和运行配置描述当前实现，不替代具体环境的验收证据。Agent 内部 gRPC、health HTTP 与 Worker 在同一 Python 进程运行；Blog 是浏览器业务、作者 JWT 和独立匿名搜索凭证的唯一入口，不向 Agent 传递 service JWT。
@@ -13,10 +15,10 @@
 | 组合与生命周期 | 构造数据库、checkpoint、Redis、运行时、检索资源及可选索引消费者；负责 readiness 和有界逆序关闭 | [composition.py](../../../agent/src/scyg_agent/composition.py)、[composition_runtime.py](../../../agent/src/scyg_agent/composition_runtime.py)、[lifecycle.py](../../../agent/src/scyg_agent/lifecycle.py) |
 | gRPC 控制面 | 五个 owner＋内容范围授权 RPC：CreateRun、GetRun、StreamRunEvents、ResumeRun、CancelRun；四个 unary RPC 返回统一 Run 快照 | [transport/grpc](../../../agent/src/scyg_agent/transport/grpc/)；正式合同为根 [contracts](../../../contracts/) |
 | HTTP 面 | 仅 `/health/live` 与 `/health/ready`，无 Run 业务端点 | [transport/http](../../../agent/src/scyg_agent/transport/http/) |
-| 应用与领域 | 所有权、幂等入口、Run 状态、revision、lease 和命令规则 | [application](../../../agent/src/scyg_agent/application/)、[domain](../../../agent/src/scyg_agent/domain/) |
+| 任务控制 | 入口负责事务、所有权和成功幂等；取消与恢复分别在同一事务内更新状态并追加事件 | [control.py](../../../agent/src/scyg_agent/application/control.py)、[run_cancellation.py](../../../agent/src/scyg_agent/application/run_cancellation.py)、[run_resume.py](../../../agent/src/scyg_agent/application/run_resume.py) |
 | Worker | 认领、续租、执行、终态提交、恢复与 drain | [worker](../../../agent/src/scyg_agent/worker/) |
-| Recipe 执行 | 四类结构化能力的服务器端目录与 LangChain AgentRunner | [agents/recipes.py](../../../agent/src/scyg_agent/agents/recipes.py)、[agents/production.py](../../../agent/src/scyg_agent/agents/production.py) |
-| 只读工具网关 | 封闭工具目录、Recipe allowlist、逐次执行授权及来源登记 | [agents/tool_catalog.py](../../../agent/src/scyg_agent/agents/tool_catalog.py)、[agents/tool_gateway.py](../../../agent/src/scyg_agent/agents/tool_gateway.py) |
+| Recipe 执行 | 能力目录定义输入输出、首条消息字段、任务类型、模型档位和工具清单；运行器从持久化输入执行或恢复 | [recipes.py](../../../agent/src/scyg_agent/agents/recipes.py)、[input.py](../../../agent/src/scyg_agent/agents/input.py)、[production.py](../../../agent/src/scyg_agent/agents/production.py) |
+| 只读工具网关 | 模型参数、逐次授权与工具调用分别维护 | [tool_schemas.py](../../../agent/src/scyg_agent/agents/tool_schemas.py)、[tool_authorization.py](../../../agent/src/scyg_agent/agents/tool_authorization.py)、[tool_gateway.py](../../../agent/src/scyg_agent/agents/tool_gateway.py) |
 | 语义检索 | 查询 Embedding、pgvector 候选召回与 Blog 回源核验，不生成聊天回答 | [agents/rag_search.py](../../../agent/src/scyg_agent/agents/rag_search.py)、[adapters/embedding.py](../../../agent/src/scyg_agent/adapters/embedding.py)、[adapters/vector_store.py](../../../agent/src/scyg_agent/adapters/vector_store.py) |
 | 文章索引同步 | 独立启用的单实例消费者，按消息更新或删除文章向量并确认处理结果 | [article_index_resource.py](../../../agent/src/scyg_agent/article_index_resource.py)、[article_index_worker.py](../../../agent/src/scyg_agent/article_index_worker.py) |
 | 持久化适配器 | PostgreSQL Run、事件、命令、交互、审计与终态事务 | [adapters/database](../../../agent/src/scyg_agent/adapters/database/) |
@@ -28,9 +30,9 @@ Agent 不直接访问 Blog 数据库，也不持有 Blog DSN。Blog 拥有文章
 
 ## 当前执行链路
 
-Recipe AgentRunner 是唯一生产路径，Worker 不再调用旧 RuntimeRouter、Registry 或 producer。客户端只选择搜索、写作、润色或聊天，服务端持久冻结 Recipe/version、模型档位、输入摘要和内容范围；Provider 配置由服务端运行时装配。一般图由 create_agent 与结构化输出 Schema 构造，写作的可选准备阶段由固定节点和相同 checkpoint 执行，不新增可选 Recipe 或通用工作流。
+客户端只选择搜索、写作、润色或聊天。创建任务时，服务端保存 Recipe、版本、模型档位、输入摘要和内容范围。Worker 认领新任务和恢复任务后都调用 `AgentRunner.execute`。运行器先核对输入快照；档位缺失或与配方不符时，任务以输入校验失败结束，不调用模型。已有检查点时，运行器读取持久化的交互回应，继续原任务。
 
-生产组合根构造 Redis stream store 并注入 Worker；公开事件订阅由 gRPC 应用门面读取 PostgreSQL 持久事件，编码完整 SSE 帧后由 Blog 透明转发。Redis 不再决定浏览器 SSE cursor，详见[流式合同](streaming.md)。
+Worker 执行前在 Redis 登记本次尝试，登记失败会阻止执行。PostgreSQL 接受结果后，Worker 只发布一条终态或等待交互通知，发布失败不改写结果。浏览器 SSE 由 gRPC 应用门面读取 PostgreSQL 持久事件，编码完整帧后由 Blog 透明转发，详见[流式合同](streaming.md)。
 
 默认 Worker 总容量为 `worker_concurrency = 4`，以[配置模板](../../../agent/agent.toml.example)为准。失去 lease 的 Worker 不得提交终态；正常关闭应使用进程的有界 drain，不能把杀进程作为常规停机。
 
@@ -38,7 +40,7 @@ Recipe AgentRunner 是唯一生产路径，Worker 不再调用旧 RuntimeRouter�
 
 ## 只读工具与语义检索
 
-只读工具统一经 Gateway 授权；Recipe allowlist、可信上下文、调用身份与执行派发围栏位于服务端，不能依赖模型工具可见性。关键词搜索和全文读取由 BlogGrpcClient 调用 BlogContent；语义检索先生成查询向量、召回片段，再通过同一客户端的 GetArticle 按当前调用者和 content_scope 回源，合格片段才交给原搜索 Agent 组织结果。普通图与固定写作准备节点的装配以 [production.py](../../../agent/src/scyg_agent/agents/production.py)和 [tool_gateway.py](../../../agent/src/scyg_agent/agents/tool_gateway.py)为准。
+只读工具统一经 Gateway 授权；Recipe allowlist、可信上下文、调用身份与执行派发围栏位于服务端，不能依赖模型工具可见性。关键词搜索和全文读取由 BlogGrpcClient 调用 BlogContent；语义检索先生成查询向量、召回片段，再通过同一客户端的 GetArticle 按当前调用者和 content_scope 回源，合格片段才交给原搜索 Agent 组织结果。执行图装配见 [factory.py](../../../agent/src/scyg_agent/agents/factory.py)，写作准备和审批见 [writing.py](../../../agent/src/scyg_agent/agents/writing.py)。
 
 查询所需的 Embedding HTTP 客户端和向量连接池由 AgentRunnerResource 管理，在该组件停止时释放。索引消费者由独立的 ArticleIndexResource 装配；两者使用相同的 collection，以及由同一 Embedding/切块参数计算的索引指纹，但各自管理连接资源。查询可在该副本未启用索引消费时使用，不会额外启动消费者。索引消费通过内部 ArticleIndexSourceService 读取当前源并确认完成，不向模型开放；具体配置和单实例要求见[文章同步与补发](operations.md#文章同步与补发)。
 
@@ -48,6 +50,16 @@ Recipe AgentRunner 是唯一生产路径，Worker 不再调用旧 RuntimeRouter�
 
 ## 修改与验证入口
 
-传输层只处理协议与转换，业务身份、内容范围、成功幂等和交互消费由 application/domain 执行，网络与存储由 adapters 承载，组合根统一装配。修改这些接点时，分别核对 [AI 任务](../../modules/ai-assistance.md)、[公共搜索](../../modules/public-ai-search.md)及正式合同中的对应规则，不在架构页维护第二套幂等或状态条件。
+从要改变的行为定位入口。涉及用户可见的规则时，先核对 [AI 任务](../../modules/ai-assistance.md)、[公共搜索](../../modules/public-ai-search.md)和[接口合同](../../../contracts/)。
+
+| 要改什么 | 先看哪里 | 优先验证 |
+| --- | --- | --- |
+| 能力的输入输出、模型档位或可用工具 | [能力目录](../../../agent/src/scyg_agent/agents/recipes.py)与[输入输出合同](../../../agent/src/scyg_agent/agents/contracts.py) | [快照和结果校验](../../../agent/tests/test_agent_runner_boundary.py) |
+| 模型和工具如何接入执行图 | [factory.py](../../../agent/src/scyg_agent/agents/factory.py) 负责装配；[production.py](../../../agent/src/scyg_agent/agents/production.py) 负责执行和恢复 | [实际模型选择与执行图路由](../../../agent/tests/agents/test_factory.py) |
+| 写作准备、生成与审批 | [写作流程](../../../agent/src/scyg_agent/agents/writing.py)；用户提交回应后由[恢复事务](../../../agent/src/scyg_agent/application/run_resume.py)处理 | [参考文章选择](../../../agent/tests/agents/test_writing_preparation.py)、[审批后不重复生成](../../../agent/tests/agents/test_factory.py) |
+| 取消任务、恢复任务或处理重复请求 | [控制入口](../../../agent/src/scyg_agent/application/control.py)管理事务与成功键；[取消](../../../agent/src/scyg_agent/application/run_cancellation.py)和[恢复](../../../agent/src/scyg_agent/application/run_resume.py)共用[事件写入检查](../../../agent/src/scyg_agent/application/control_transaction.py) | [离线状态转换](../../../agent/tests/application/test_control_transitions.py)、[数据库回滚与幂等](../../../agent/tests/application/test_control_postgresql.py) |
+| 工具参数、逐次授权或实际调用 | [参数定义](../../../agent/src/scyg_agent/agents/tool_schemas.py)、[授权检查](../../../agent/src/scyg_agent/agents/tool_authorization.py)、[工具网关](../../../agent/src/scyg_agent/agents/tool_gateway.py) | [未授权调用与参数校验](../../../agent/tests/agents/test_tool_gateway.py) |
+| 公共搜索的模型输出限制和来源恢复 | [模型策略](../../../agent/src/scyg_agent/agents/model_policy.py)、[执行预算](../../../agent/src/scyg_agent/agents/public_policy.py)和[运行器](../../../agent/src/scyg_agent/agents/production.py) | [请求限制与来源重新授权](../../../agent/tests/agents/test_factory.py)、[恢复预算](../../../agent/tests/agents/test_public_recovery.py) |
+| Worker 续租和结果提交 | [执行与续租](../../../agent/src/scyg_agent/worker/executor.py)、[终态事务](../../../agent/src/scyg_agent/adapters/database/terminal_commit.py) | [提交与通知顺序](../../../agent/tests/worker/test_executor.py)、[取消后拒绝旧提交](../../../agent/tests/adapters/database/test_terminal_commit_postgresql.py) |
 
 测试入口为 [agent/tests](../../../agent/tests/)。静态检查与动态拓扑检查的命令和前置条件见[开发指南](development.md)。静态测试通过不证明外部依赖、模型调用或浏览器链路可用。

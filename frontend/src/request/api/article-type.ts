@@ -10,7 +10,7 @@ const TAXONOMY_PAGE_SIZE = 100
 
 /** 管理端文章分类 API 适配器契约。 */
 export interface ArticleTypeApi {
-  readonly list: (filter?: string) => Promise<readonly AuthorArticleType[]>
+  readonly list: (filter?: string, signal?: AbortSignal) => Promise<readonly AuthorArticleType[]>
   readonly detail: (id: number) => Promise<AuthorArticleType>
   readonly create: (request: ArticleTypeCreate) => Promise<AuthorArticleType>
   readonly update: (request: ArticleTypeUpdateRequest) => Promise<AuthorArticleType>
@@ -32,12 +32,18 @@ export function parseArticleTypes(input: unknown, serverUrl: string): readonly A
 
 export function createArticleTypeApi(client: HttpTransport, serverUrl: string): ArticleTypeApi {
   return {
-    async list(filter?: string) {
+    async list(filter?: string, signal?: AbortSignal) {
       const query = filter?.trim()
       const params: NonNullable<ListManageArticleTypesData["query"]> = { pageSize: TAXONOMY_PAGE_SIZE, ...(query === undefined || query.length === 0 ? {} : { q: query }) }
-      const firstPage = mapArticleTypes((await client.get(ARTICLE_TYPE_ROUTE, { authPolicy: "author", params: { ...params, page: 1 } })).data, serverUrl)
+      const readPage = async (page: number) => {
+        signal?.throwIfAborted()
+        const response = await client.get(ARTICLE_TYPE_ROUTE, { authPolicy: "author", params: { ...params, page }, ...(signal && { signal }) })
+        signal?.throwIfAborted()
+        return mapArticleTypes(response.data, serverUrl)
+      }
+      const firstPage = await readPage(1)
       const items: AuthorArticleType[] = [...firstPage.items]
-      for (let page = 2; page <= firstPage.totalPages; page += 1) items.push(...mapArticleTypes((await client.get(ARTICLE_TYPE_ROUTE, { authPolicy: "author", params: { ...params, page } })).data, serverUrl).items)
+      for (let page = 2; page <= firstPage.totalPages; page += 1) items.push(...(await readPage(page)).items)
       return items
     },
     async detail(id: number): Promise<AuthorArticleType> {

@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from datetime import timedelta
-from pathlib import Path
 from typing import ClassVar, Protocol
 
 from fastapi import FastAPI
@@ -37,6 +36,7 @@ from scyg_agent.composition_services import DeferredComponent, WorkerResource
 from scyg_agent.config import ApplicationSettings
 from scyg_agent.domain.runs import ExecutionOwnerId
 from scyg_agent.lifecycle import AgentApplication, LifecycleComponent, LifecycleComponents
+from scyg_agent.migration_assets import migration_config
 from scyg_agent.servers import (
     GrpcServerComponent,
     GrpcServerConfig,
@@ -123,9 +123,7 @@ class ProductionApplicationFactory:
         lifecycle_slot: list[AgentApplication] = []
         components: list[LifecycleComponent] = [
             self.decorate(database),
-            self.decorate(
-                MigrationHeadResource(database.engine, Path(__file__).with_name("alembic.ini"))
-            ),
+            self.decorate(MigrationHeadResource(database.engine, migration_config(__file__))),
             self.decorate(checkpoint),
             self.decorate(redis),
             self.decorate(runner),
@@ -216,10 +214,6 @@ class ProductionApplicationFactory:
                     poll_interval=timedelta(milliseconds=self.settings.worker_poll_milliseconds),
                     error_backoff=timedelta(seconds=self.settings.worker_error_backoff_seconds),
                     drain_timeout=timedelta(seconds=self.settings.worker_drain_seconds),
-                    stream_flush_chars=self.settings.stream_flush_chars,
-                    stream_flush_interval=timedelta(
-                        milliseconds=self.settings.stream_flush_interval_ms
-                    ),
                 ),
             )
 

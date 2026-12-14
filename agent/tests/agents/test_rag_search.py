@@ -24,7 +24,7 @@ from scyg_agent.adapters.embedding import EmbeddingError, EmbeddingFailureKind
 from scyg_agent.adapters.vector_models import VectorHit
 from scyg_agent.adapters.vector_store import VectorDispatch
 from scyg_agent.agents.context import AgentRequestContext
-from scyg_agent.agents.production import PublicAgentState
+from scyg_agent.agents.model_policy import PublicAgentState
 from scyg_agent.agents.public_policy import PublicAttemptBudget
 from scyg_agent.agents.rag_search import RagSearch
 from scyg_agent.agents.recipes import default_recipe_registry

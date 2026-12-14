@@ -36,10 +36,10 @@
 
 以下边界是实现约束：
 
-1. `internal/modules/content/article/`、`taxonomy/`、`image/` 分别拥有本 feature 的业务实现、查询、Repository、持久化 Record、校验和稳定错误；先按业务主体或生命周期拆分，再按技术职责拆分。不得创建跨业务的通用 `query.go`、`write.go` 或大而全的业务文件；Service、Repository、Record、Mapper 不得混在同一文件中。
+1. `article/`、`taxonomy/`、`image/` 分别维护自己的业务规则、查询、持久化和稳定错误。业务决策与数据库访问分开。简单查询可直接把查询行转换为业务结果，专用的转换函数可就近维护。避免跨业务的通用 `query.go`、`write.go`。
 2. `internal/modules/content/application/` 只放具名跨 feature 协作。它可以持有 bootstrap 注入的事务句柄并调用 feature 的显式 `InTx` 方法，但不得写 SQL、访问持久化 Record/Repository 或承载 HTTP DTO。
 3. `content/security.go` 与 `content/clock.go` 只提供共享安全、作者身份和时间协作者，不承载业务方法；根 package 不导入 feature、application、GORM、transport 或 platform/database。
-4. feature 的 Service、校验与 application 不得出现 Gin、HTTP、OpenAPI generated 或 platform/database 类型；feature Repository 可以使用 GORM 和 platform/database 的错误适配，但只能访问本 feature 所有的表。
+4. feature 的 Service、校验与 application 不得出现 Gin、HTTP、OpenAPI generated 或 platform/database 类型。Repository 只写自己负责的表。分类和标签统计可以只读关联文章，公开条件复用 `content/internal/articlevisibility`。
 5. 每个 REST transport 在自身目录声明最小消费接口，将 DTO、状态、Header、multipart 和错误映射到 feature/application 类型。REST 不接收 `*gorm.DB`、Repository、Blob filesystem 或完整业务聚合对象。
 6. 跨顶层业务模块调用只经过对方公共 API 或消费方定义的窄接口，禁止导入对方 `internal/**`。
 7. OpenAPI 是 REST 源契约的唯一权威。公开行为变更必须同步生成 bindings 和文档副本，不手工编辑生成代码。
@@ -55,19 +55,20 @@ internal/modules/content/
 ├── taxonomy/                      # ArticleType、Tag；按业务主体与职责命名文件
 ├── image/                         # 图片、Blob、引用与清理；按生命周期与职责命名文件
 └── application/
-    └── article_images.go          # 文章正文图片跨 feature 协作
+    ├── article_queries.go         # 文章与分类的读取快照
+    ├── article_commands.go        # REST 写入及分类装配
+    ├── article_images.go          # 文章创建、修改与图片引用
+    └── article_operations.go      # 内部写入及成功账本
 
 internal/platform/persistence/
 └── audit_fields.go                # 跨 feature 的审计字段持久化约定
 ```
 
-各 feature 的具体文件清单随实现演进维护，不能把不带业务主体的技术泛桶当作默认模板。文件应使用 `<business>_<role>.go` 导航；没有独立职责时，不为满足树形示例创建空文件。
-
-文件名是导航规则，不是逐文件扫描合同。文件大小只是 review 触发条件；当多个业务主体、状态不变量、授权规则、事务边界、数据表或独立变更原因混在一个文件中时，应优先按业务边界拆分，再在每个业务边界内保留清晰的技术职责文件。没有独立职责时，不为满足树形示例创建空文件。
+目录示例便于定位现有代码。新增功能先找已有业务入口，不为凑齐示例创建文件、接口或纯转发层。
 
 ## 扩展现有 content
 
-先判断行为归属：文章规则进入 `article`，分类与标签进入 `taxonomy`，图片与 Blob 生命周期进入 `image`；只有必须在一个数据库事务中同时修改多个 feature 时，才在 `application/` 新增具名动作。feature 的 Service 不直接调用 sibling feature。
+文章规则进入 `article`，分类与标签进入 `taxonomy`，图片与 Blob 生命周期进入 `image`。需要多方共享读取快照、协调写入或共同回滚时，由 `application/` 组织完整动作。feature 的 Service 不直接调用其他 feature。
 
 实现顺序通常是：先用 Given/When/Then 锁定规则，再实现 feature Service 与 Repository，随后补充 REST、真实数据库和生命周期验证。跨 feature 动作必须明确事务 owner，并把同一个 transaction handle 传给各 feature 的 `InTx` 方法；Blob I/O 不得跨越数据库事务。
 

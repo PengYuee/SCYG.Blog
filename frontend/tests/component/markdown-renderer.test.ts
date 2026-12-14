@@ -1,6 +1,6 @@
 import { mount } from "@vue/test-utils"
 import { defineComponent, h } from "vue"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import MarkdownRenderer from "@/components/article/MarkdownRenderer.vue"
 import { sanitizeMarkdown } from "@/security/sanitize-markdown"
 

@@ -11,7 +11,7 @@
 | Agent 创建 | [ControlApplication](../../../agent/src/scyg_agent/application/control.py)在同一创建路径中处理成功键、SQL 接纳仲裁和额度预占/消费；不能由 HTTP 副本各自维护本地计数。 |
 | Agent Redis 控制 | [public_controls](../../../agent/src/scyg_agent/adapters/redis/public_controls.py)使用 Redis 时间、Lua 原子操作和 token 比对，数据位于同一 hash tag；策略参数维护在 [Agent 模板](../../../agent/agent.toml.example)与[配置校验](../../../agent/src/scyg_agent/config.py)。 |
 | Worker | [worker](../../../agent/src/scyg_agent/worker/)在认领前取得公共执行 token，并以冻结 scope 区分认领；生命周期退出后才释放该 token。 |
-| 模型和读取预算 | [production](../../../agent/src/scyg_agent/agents/production.py)、[public_policy](../../../agent/src/scyg_agent/agents/public_policy.py)、[tool_gateway](../../../agent/src/scyg_agent/agents/tool_gateway.py)挂载模型输出、图步数、派发和授权读取预算。 |
+| 模型和读取预算 | [模型策略](../../../agent/src/scyg_agent/agents/model_policy.py)、[运行器](../../../agent/src/scyg_agent/agents/production.py)、[预算对象](../../../agent/src/scyg_agent/agents/public_policy.py)、[工具网关](../../../agent/src/scyg_agent/agents/tool_gateway.py)分别处理模型输出、图步数、派发和授权读取预算。 |
 
 同一部署的 Blog 副本共享 IP/SSE 前缀、Redis 和策略，Agent/Worker 共享公共控制前缀、Redis 和策略。开发、验收与生产使用不同环境前缀；前缀不能代替资源权限。不要把正文、Bearer 或 Provider key 放入 Redis key。
 

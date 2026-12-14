@@ -14,6 +14,7 @@ from scyg_agent.adapters.database.run_records import (
     RunRecord,
     SuccessfulOperationRecord,
 )
+from scyg_agent.agents.contracts import ApprovalRequest
 from scyg_agent.application.event_cursor import encode_event_cursor
 from scyg_agent.domain.ports.event_store import EventCursor
 from scyg_agent.domain.runs import RunId
@@ -114,31 +115,29 @@ async def test_create_get_and_successful_key_survive_server_and_engine_reconstru
         await rebuilt.close()
 
 
-async def waiting_interaction(
-    database: T20Database,
-    run_id: str,
-    kind: str = "confirmation",
-) -> str:
+async def waiting_interaction(database: T20Database, run_id: str) -> ApprovalRequest:
     """Seed the durable worker-produced wait state, not a mocked control response."""
-    interaction_id = f"int_{uuid4().hex}"
+    approval = ApprovalRequest(
+        interaction_id=f"int_{uuid4().hex}", title="Draft", outline="Outline"
+    )
     async with database.sessions.begin() as session:
         row = await session.get(RunRecord, run_id)
         assert row is not None
         row.status = "waiting_input"
-        row.pending_interaction_id = interaction_id
+        row.pending_interaction_id = approval.interaction_id
         row.revision += 1
         session.add(
             InteractionRecord(
-                interaction_id=interaction_id,
+                interaction_id=approval.interaction_id,
                 run_id=run_id,
-                kind=kind,
+                kind=approval.kind,
                 status="pending",
                 requested_at=row.updated_at,
                 request_semantic_digest="a" * 64,
-                request_payload={"prompt": "Continue?"},
+                request_payload=approval.model_dump(mode="json"),
             )
         )
-    return interaction_id
+    return approval
 
 
 @pytest.mark.anyio
@@ -150,7 +149,8 @@ async def test_resume_persists_decision_and_distinguishes_missing_from_null(
 ) -> None:
     async with grpc_stub(database.application()) as stub:
         created = await stub.CreateRun(request(), timeout=5)
-    interaction_id = await waiting_interaction(database, created.run_id)
+    approval = await waiting_interaction(database, created.run_id)
+    interaction_id = approval.interaction_id
     resume = service_pb2.ResumeRunRequest(
         content_scope=common_pb2.CONTENT_SCOPE_AUTHOR,
         user_id=USER,
@@ -165,7 +165,9 @@ async def test_resume_persists_decision_and_distinguishes_missing_from_null(
         waiting = await stub.GetRun(get_request(created.run_id), timeout=5)
         assert waiting.status == common_pb2.RUN_STATUS_WAITING_FOR_APPROVAL
         assert waiting.pending_interaction.interaction_id == interaction_id
-        assert json.loads(waiting.pending_interaction.payload_json) == {"prompt": "Continue?"}
+        assert json.loads(waiting.pending_interaction.payload_json) == approval.model_dump(
+            mode="json"
+        )
         wrong_owner = service_pb2.ResumeRunRequest(
             content_scope=common_pb2.CONTENT_SCOPE_AUTHOR,
         )

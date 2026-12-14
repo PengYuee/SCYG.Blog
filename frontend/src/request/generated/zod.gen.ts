@@ -23,7 +23,7 @@ export const zSearchInput = z.strictObject({
 /**
  * Agent 生成的不透明 URL-safe ASCII Run 标识，长度 1–128，不能等于 . 或 ..。
  */
-export const zAgentRunId = z.string().min(1).max(128).regex(/^[A-Za-z0-9._~-]+$/);
+export const zAgentRunId = z.string().min(1).regex(/^[\s\S]{0,128}$/u).regex(/^[A-Za-z0-9._~-]+$/);
 
 /**
  * Create、Get、Resume、Cancel 共用的 owner 授权 Run 快照，字段始终存在；无结果、失败或待处理交互时对应值为 null。result 与 failure 可以同时存在，Blog 不实现 Run 状态机。
@@ -78,8 +78,8 @@ export const zAgentResumeRequest = z.strictObject({
  * 用户名和密码登录凭据。
  */
 export const zLoginRequest = z.strictObject({
-    username: z.string().min(1).max(64),
-    password: z.string().min(1).max(256)
+    username: z.string().min(1).regex(/^[\s\S]{0,64}$/u),
+    password: z.string().min(1).regex(/^[\s\S]{0,256}$/u)
 });
 
 /**
@@ -179,7 +179,7 @@ export const zProblem = z.strictObject({
  */
 export const zPublicArticleTypeSummary = z.strictObject({
     id: zPositiveId,
-    name: z.string().min(1).max(60),
+    name: z.string().min(1).regex(/^[\s\S]{0,60}$/u),
     image: z.string().max(512).nullable()
 });
 
@@ -188,7 +188,7 @@ export const zPublicArticleTypeSummary = z.strictObject({
  */
 export const zPublicArticleType = z.strictObject({
     id: zPositiveId,
-    name: z.string().min(1).max(60),
+    name: z.string().min(1).regex(/^[\s\S]{0,60}$/u),
     image: z.string().max(512).nullable(),
     articleCount: z.number().int().gte(1)
 });
@@ -198,7 +198,7 @@ export const zPublicArticleType = z.strictObject({
  */
 export const zPublicTag = z.strictObject({
     id: zPositiveId,
-    name: z.string().min(1).max(60),
+    name: z.string().min(1).regex(/^[\s\S]{0,60}$/u),
     articleCount: z.number().int().gte(1)
 });
 
@@ -222,9 +222,9 @@ export const zPublicTagList = z.strictObject({
  * 文章资源，包含所属类型、标签关系、状态、计数、版本和 UTC 时间。
  */
 export const zArticle = z.strictObject({
-    title: z.string().min(1).max(120),
-    slug: z.string().min(1).max(160).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-    digest: z.string().min(1).max(500),
+    title: z.string().min(1).regex(/^[\s\S]{0,120}$/u),
+    slug: z.string().min(1).regex(/^[\s\S]{0,160}$/u).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    digest: z.string().min(1).regex(/^[\s\S]{0,500}$/u),
     content: z.string().min(1),
     id: zPositiveId,
     articleTypeId: zPositiveId,
@@ -243,9 +243,9 @@ export const zArticle = z.strictObject({
  * 创建文章的完整输入。
  */
 export const zArticleCreate = z.strictObject({
-    title: z.string().min(1).max(120),
-    slug: z.string().min(1).max(160).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-    digest: z.string().min(1).max(500),
+    title: z.string().min(1).regex(/^[\s\S]{0,120}$/u),
+    slug: z.string().min(1).regex(/^[\s\S]{0,160}$/u).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    digest: z.string().min(1).regex(/^[\s\S]{0,500}$/u),
     content: z.string().min(1),
     articleTypeId: zPositiveId,
     tagIds: z.array(zPositiveId),
@@ -256,9 +256,9 @@ export const zArticleCreate = z.strictObject({
  * 文章局部更新输入，至少提供一个字段，其他字段保持不变。
  */
 export const zArticlePatch = z.strictObject({
-    title: z.string().min(1).max(120).optional(),
-    slug: z.string().min(1).max(160).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
-    digest: z.string().min(1).max(500).optional(),
+    title: z.string().min(1).regex(/^[\s\S]{0,120}$/u).optional(),
+    slug: z.string().min(1).regex(/^[\s\S]{0,160}$/u).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
+    digest: z.string().min(1).regex(/^[\s\S]{0,500}$/u).optional(),
     content: z.string().min(1).optional(),
     articleTypeId: zPositiveId.optional(),
     tagIds: z.array(zPositiveId).optional()
@@ -269,7 +269,7 @@ export const zArticlePatch = z.strictObject({
  */
 export const zArticleType = z.strictObject({
     id: zPositiveId,
-    name: z.string().min(1).max(60),
+    name: z.string().min(1).regex(/^[\s\S]{0,60}$/u),
     image: z.string().max(512).nullable(),
     menu: z.int().gte(0).max(2147483647, { error: 'Invalid value: Expected int32 to be <= 2147483647' }),
     version: zVersion,
@@ -281,7 +281,7 @@ export const zArticleType = z.strictObject({
  * 创建文章类型的输入。
  */
 export const zArticleTypeCreate = z.strictObject({
-    name: z.string().min(1).max(60),
+    name: z.string().min(1).regex(/^[\s\S]{0,60}$/u),
     image: z.string().max(512).nullish(),
     menu: z.int().gte(0).max(2147483647, { error: 'Invalid value: Expected int32 to be <= 2147483647' })
 });
@@ -290,7 +290,7 @@ export const zArticleTypeCreate = z.strictObject({
  * 文章类型局部更新输入，至少提供一个字段。
  */
 export const zArticleTypePatch = z.strictObject({
-    name: z.string().min(1).max(60).optional(),
+    name: z.string().min(1).regex(/^[\s\S]{0,60}$/u).optional(),
     image: z.string().max(512).nullish(),
     menu: z.int().gte(0).max(2147483647, { error: 'Invalid value: Expected int32 to be <= 2147483647' }).optional()
 });
@@ -300,7 +300,7 @@ export const zArticleTypePatch = z.strictObject({
  */
 export const zTag = z.strictObject({
     id: zPositiveId,
-    name: z.string().min(1).max(60),
+    name: z.string().min(1).regex(/^[\s\S]{0,60}$/u),
     version: zVersion,
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime().nullable()
@@ -310,14 +310,14 @@ export const zTag = z.strictObject({
  * 创建标签的输入。
  */
 export const zTagCreate = z.strictObject({
-    name: z.string().min(1).max(60)
+    name: z.string().min(1).regex(/^[\s\S]{0,60}$/u)
 });
 
 /**
  * 标签局部更新输入。
  */
 export const zTagPatch = z.strictObject({
-    name: z.string().min(1).max(60).optional()
+    name: z.string().min(1).regex(/^[\s\S]{0,60}$/u).optional()
 });
 
 /**
@@ -395,7 +395,7 @@ export const zAgentIdempotencyKey = z.uuid().regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{
 /**
  * 可选的不透明事件游标；提供时必须为 1–256 个 ASCII 字节。Blog 不解析、不比较、不持久化，作为 after_event_id 原样传给 Agent；省略时由 Agent 使用默认订阅位置。
  */
-export const zAgentEventCursor = z.string().min(1).max(256).regex(/^[\x00-\x7F]+$/);
+export const zAgentEventCursor = z.string().min(1).regex(/^[\s\S]{0,256}$/u).regex(/^[\x00-\x7F]+$/);
 
 /**
  * 32 位小写十六进制正文图片标识。
@@ -450,7 +450,7 @@ export const zPublicPageSize = z.int().gte(1).lte(100);
 /**
  * 按名称筛选；服务端先去除首尾空白，再进行不区分大小写的包含匹配。
  */
-export const zPublicSearchFilter = z.string().min(1).max(200);
+export const zPublicSearchFilter = z.string().min(1).regex(/^[\s\S]{0,200}$/u);
 
 /**
  * `createdAt` 创建时间升序，`-createdAt` 创建时间降序，`updatedAt` 更新时间升序，`-updatedAt` 更新时间降序，`title` 标题升序，`-title` 标题降序。
@@ -477,4 +477,4 @@ export const zTagFilter = zPositiveId;
 /**
  * 按关键词筛选可搜索文本，例如 `Go`。
  */
-export const zSearchFilter = z.string().min(1).max(200);
+export const zSearchFilter = z.string().min(1).regex(/^[\s\S]{0,200}$/u);

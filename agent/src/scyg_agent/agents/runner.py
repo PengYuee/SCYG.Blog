@@ -9,11 +9,11 @@ from scyg_agent.agents.contracts import (
     Capability,
     CapabilityOutput,
     InteractionRequest,
+    InvalidCapabilityOutputError,
     output_digest,
     output_payload,
-    validate_capability_output,
 )
-from scyg_agent.domain.ports.command_store import CommandSubmission
+from scyg_agent.agents.recipes import default_recipe_registry
 from scyg_agent.domain.ports.terminal_commit import TerminalResult
 from scyg_agent.domain.runs import Run
 from scyg_agent.domain.runs.repository_values import RunLease
@@ -28,7 +28,10 @@ class AgentSucceeded:
 
     def __post_init__(self) -> None:
         """Reject a result whose concrete schema does not match the capability."""
-        _ = validate_capability_output(self.capability, self.output)
+        recipe = default_recipe_registry().for_capability(self.capability)
+        if type(self.output) is not recipe.output_schema:
+            reason = f"{self.capability.value} requires {recipe.output_schema.__name__}"
+            raise InvalidCapabilityOutputError(reason)
 
     def terminal_result(self) -> TerminalResult:
         """Return the canonical result payload for atomic persistence."""
@@ -61,19 +64,5 @@ class AgentRunner(Protocol):
     """Execute or resume a recipe under the Worker lease boundary."""
 
     async def execute(self, run: Run, lease: RunLease) -> AgentRunOutcome:
-        """Run a newly claimed Run and return a closed outcome."""
+        """执行已认领的任务, 由执行器根据持久化交互和检查点恢复进度."""
         ...
-
-    async def resume(
-        self,
-        run: Run,
-        command: CommandSubmission,
-        lease: RunLease,
-    ) -> AgentRunOutcome:
-        """Resume a claimed Run after a persisted user interaction."""
-        ...
-
-
-def validated_agent_success(capability: Capability, output: CapabilityOutput) -> AgentSucceeded:
-    """Construct the only successful outcome accepted by the Worker boundary."""
-    return AgentSucceeded(capability, validate_capability_output(capability, output))

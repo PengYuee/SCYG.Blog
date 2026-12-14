@@ -77,8 +77,7 @@ func TestAuditFields_DoNotEnableGORMAutomaticTimestamps(t *testing.T) {
 		field := parsed.FieldsByName[name]
 		if field == nil {
 			t.Fatalf("field %s is missing", name)
-		}
-		if field.AutoCreateTime != 0 || field.AutoUpdateTime != 0 {
+		} else if field.AutoCreateTime != 0 || field.AutoUpdateTime != 0 {
 			t.Fatalf("field %s enables automatic timestamp mutation", name)
 		}
 	}

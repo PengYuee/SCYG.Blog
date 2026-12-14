@@ -8,15 +8,9 @@ from sqlalchemy import DateTime, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from scyg_agent.domain.runs import ContentScope, ExecutionOwnerId, RunId, RunStatus
-from scyg_agent.domain.runs.cancellation import (
-    CancellationQueued,
-    CancellationRequested,
-    CancellationTerminal,
-)
+from scyg_agent.domain.runs import ContentScope, RunId, RunStatus
+from scyg_agent.domain.runs.cancellation import CancellationRequested
 from scyg_agent.domain.runs.repository import (
-    CancellationRequest,
-    CancellationResult,
     ClaimRequest,
     CompleteResult,
     CompletionRequest,
@@ -27,8 +21,6 @@ from scyg_agent.domain.runs.repository import (
     DataIntegrityError,
     GetResult,
     LeaseLost,
-    LeaseToken,
-    NotFound,
     ReleaseRequest,
     ReleaseResult,
     Renewed,
@@ -37,8 +29,7 @@ from scyg_agent.domain.runs.repository import (
     RunLease,
 )
 
-from .run_fencing import TERMINAL_STATUSES, lease_predicates
-from .run_mapper import map_run
+from .run_fencing import lease_predicates
 from .run_queries import claim_candidates_statement, renew_lease_statement
 from .run_records import CheckpointBindingRecord, RunRecord
 from .run_results import (
@@ -253,50 +244,6 @@ class PostgreSQLRunRepository:
             leases = claim_results(records, request, self._token_factory)
             await session.flush()
         return leases
-
-    async def request_cancellation(self, request: CancellationRequest) -> CancellationResult:
-        """锁定 Run 并幂等记录取消意图, 不改变活动租约."""
-        async with self._sessions.begin() as session:
-            return await self.request_cancellation_in_session(session, request)
-
-    async def request_cancellation_in_session(
-        self, session: AsyncSession, request: CancellationRequest
-    ) -> CancellationResult:
-        """在调用方事务中记录取消意图且不提交."""
-        record = (
-            await session.execute(
-                select(RunRecord).where(RunRecord.run_id == str(request.run_id)).with_for_update()
-            )
-        ).scalar_one_or_none()
-        if record is None:
-            return NotFound(request.run_id)
-        run = map_run(record)
-        if isinstance(run, DataIntegrityError):
-            return run
-        if run.status in TERMINAL_STATUSES:
-            return CancellationTerminal(run)
-        replayed = record.cancellation_requested_at is not None
-        if record.cancellation_requested_at is None:
-            record.cancellation_requested_at = request.requested_at
-        requested_at = record.cancellation_requested_at or request.requested_at
-        if record.status != RunStatus.RUNNING.value:
-            return CancellationQueued(request.run_id, requested_at, replayed)
-        if (
-            record.lease_token is None
-            or record.lease_owner is None
-            or record.lease_expires_at is None
-        ):
-            return DataIntegrityError(record.run_id, "running lease is incomplete")
-        lease = RunLease(
-            request.run_id,
-            ExecutionOwnerId(record.lease_owner),
-            LeaseToken(record.lease_token),
-            record.revision,
-            record.attempt,
-            record.lease_expires_at,
-            requested_at,
-        )
-        return CancellationRequested(request.run_id, requested_at, lease, replayed)
 
     async def renew(self, request: RenewRequest) -> RenewResult:
         """Extend one live fenced lease without incrementing revision."""

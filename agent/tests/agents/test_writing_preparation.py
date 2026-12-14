@@ -32,8 +32,9 @@ from scyg_agent.agents import (
     validate_interaction_response,
 )
 from scyg_agent.agents.context import AgentRequestContext, Quality
-from scyg_agent.agents.production import PublicModelPolicy, prepared_writing_graph
+from scyg_agent.agents.model_policy import PublicModelPolicy
 from scyg_agent.agents.public_policy import PolicyLimitError, PublicAttemptBudget
+from scyg_agent.agents.writing import prepared_writing_graph
 from scyg_agent.config import (
     ApplicationSettings,
     ModelProtocol,
@@ -48,7 +49,7 @@ if TYPE_CHECKING:
 
     from langchain_core.messages import BaseMessage
 
-    from scyg_agent.agents.production import AsyncClose
+    from scyg_agent.agents.model_policy import AsyncClose
 
 
 class PromptMessage(BaseModel):
@@ -70,17 +71,17 @@ class PreparedInput(BaseModel):
     reference_fragments: list[ReferenceFragment]
 
 
-def pending_interrupt(raw: object) -> Interrupt:
+def pending_interrupt(raw: object) -> Interrupt[object]:
     assert isinstance(raw, Mapping)
     pending = cast("Mapping[str, object]", raw).get("__interrupt__")
     assert isinstance(pending, (list, tuple))
     entries = cast("list[object] | tuple[object, ...]", pending)
     assert len(entries) == 1
     assert isinstance(entries[0], Interrupt)
-    return entries[0]
+    return cast("Interrupt[object]", entries[0])
 
 
-def interruption_kind(value: Interrupt) -> str:
+def interruption_kind(value: Interrupt[object]) -> str:
     return INTERACTION_REQUEST_ADAPTER.validate_python(cast("object", value.value)).kind
 
 

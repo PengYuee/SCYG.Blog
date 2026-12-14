@@ -15,6 +15,7 @@ test("uses config.json for every public business request", async ({ page }) => {
 
   // When: 用户进入公共首页并等待文章内容。
   await page.goto("/")
+  await page.getByRole("button", { name: "进入内容区" }).click()
   await expect(page.getByText("在 Edge 中验证中文博客的完整阅读体验").first()).toBeVisible()
 
   // Then: 每一条业务请求都发往运行时后端，绝不使用 Vite 来源。

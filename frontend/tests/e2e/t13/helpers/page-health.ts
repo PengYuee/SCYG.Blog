@@ -75,7 +75,7 @@ export async function settleVisualState(page: Page, timeoutMs = 10_000): Promise
     for (const animation of document.getAnimations()) {
       const iterations = animation.effect?.getTiming().iterations
       if (iterations === Infinity) animation.cancel()
-      else if (animation.playState === "running" || animation.playState === "pending") animation.finish()
+      else if (animation.playState === "running" || animation.pending) animation.finish()
     }
   }, timeoutMs)
 }

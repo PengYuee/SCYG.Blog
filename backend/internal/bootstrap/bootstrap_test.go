@@ -19,10 +19,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/PengYuee/SCYG.Blog/backend/internal/bootstrap"
-	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/application"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/article"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/image"
-	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/taxonomy"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/config"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/database"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/httpserver"
@@ -46,7 +44,7 @@ type fakeDatabase struct {
 func (fake *fakeDatabase) Ping(context.Context) error { return fake.pingErr }
 func (fake *fakeDatabase) Close() error               { fake.closes++; return nil }
 
-func (*fakeDatabase) GORM() *gorm.DB { return nil }
+func (*fakeDatabase) GORM() *gorm.DB { return &gorm.DB{} }
 
 type fakeMigration struct {
 	version    uint
@@ -92,17 +90,8 @@ func validDependencies(telemetry *fakeTelemetry, db *fakeDatabase, migration *fa
 		NewArticle: func(bootstrap.Database, module.Authorizer, module.Clock) (*article.Service, error) {
 			return &article.Service{}, nil
 		},
-		NewTaxonomy: func(bootstrap.Database, module.Authorizer, module.Clock) (*taxonomy.Service, error) {
-			return &taxonomy.Service{}, nil
-		},
 		NewImage: func(bootstrap.Database, module.Authorizer, module.CurrentAuthorProvider, *blobstorage.Filesystem, image.Policy, module.Clock) (*image.Service, error) {
 			return &image.Service{}, nil
-		},
-		NewArticleImages: func(bootstrap.Database, module.Authorizer, module.CurrentAuthorProvider, module.Clock, *article.Service, *image.Service) (*application.ArticleImages, error) {
-			return &application.ArticleImages{}, nil
-		},
-		NewArticleResponses: func(bootstrap.Database, *article.Service, *taxonomy.Service, *application.ArticleImages) (*application.ArticleResponses, error) {
-			return &application.ArticleResponses{}, nil
 		},
 		NewImageCleanup: func(bootstrap.Database, *blobstorage.Filesystem, image.Policy, module.Clock) (bootstrap.CleanupRunner, error) {
 			return fakeCleanupRunner{}, nil

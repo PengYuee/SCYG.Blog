@@ -12,10 +12,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content"
-	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/application"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/article"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/image"
-	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/taxonomy"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/blobstorage"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/config"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/database"
@@ -56,15 +54,11 @@ type Dependencies struct {
 	NewMigration func(config.DSN) (Migration, error)
 
 	NewArticle       func(Database, content.Authorizer, content.Clock) (*article.Service, error)
-	NewTaxonomy      func(Database, content.Authorizer, content.Clock) (*taxonomy.Service, error)
 	NewImage         func(Database, content.Authorizer, content.CurrentAuthorProvider, *blobstorage.Filesystem, image.Policy, content.Clock) (*image.Service, error)
-	NewArticleImages func(Database, content.Authorizer, content.CurrentAuthorProvider, content.Clock, *article.Service, *image.Service) (*application.ArticleImages, error)
-	// NewArticleResponses assembles REST article/category snapshots and write results.
-	NewArticleResponses func(Database, *article.Service, *taxonomy.Service, *application.ArticleImages) (*application.ArticleResponses, error)
-	NewImageCleanup     func(Database, *blobstorage.Filesystem, image.Policy, content.Clock) (CleanupRunner, error)
-	NewCleanupWorker    func(CleanupRunner, time.Duration, *slog.Logger) (CleanupWorker, error)
-	NewREST             func(rest.Options) (func(*gin.Engine) error, error)
-	NewHTTP             func(httpserver.Options) (HTTPServer, error)
+	NewImageCleanup  func(Database, *blobstorage.Filesystem, image.Policy, content.Clock) (CleanupRunner, error)
+	NewCleanupWorker func(CleanupRunner, time.Duration, *slog.Logger) (CleanupWorker, error)
+	NewREST          func(rest.Options) (func(*gin.Engine) error, error)
+	NewHTTP          func(httpserver.Options) (HTTPServer, error)
 }
 
 // Options 是启动来源和生产可替换策略。

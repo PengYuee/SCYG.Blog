@@ -39,9 +39,9 @@ def anyio_backend() -> str:
 
 
 VERSIONS = DependencyVersions(
-    langgraph="1.2.11",
-    checkpoint="4.1.1",
-    checkpoint_postgres="3.1.2",
+    langgraph="1.2.14",
+    checkpoint="4.3.0",
+    checkpoint_postgres="3.1.3",
     psycopg="3.3.2",
     psycopg_pool="3.3.1",
 )

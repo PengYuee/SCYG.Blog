@@ -1,5 +1,4 @@
-import type { InjectionKey } from "vue"
-import { inject } from "vue"
+import { inject, type InjectionKey } from "vue"
 import { zLoginResponse } from "@/request/generated/zod.gen"
 import type { AuthApi } from "@/request/api/auth"
 import type { AuthState } from "@/stores/auth"

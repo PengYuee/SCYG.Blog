@@ -1,5 +1,18 @@
 # 前端开发指南
 
+## 目录
+
+- [使用范围](#使用范围)
+- [环境准备](#环境准备)
+- [首次启动](#首次启动)
+- [开发作者界面](#开发作者界面)
+- [目录职责](#目录职责)
+- [API 契约与代码生成](#api-契约与代码生成)
+- [常见修改路径](#常见修改路径)
+- [验证命令](#验证命令)
+- [常见失败](#常见失败)
+- [相关文档](#相关文档)
+
 ## 使用范围
 
 本文面向在 [`frontend/`](../../../frontend/) 内修改代码的开发者，给出从本地启动到验证的最短路径。除明确带仓库根路径的条目外，下文源码路径均相对于 `frontend/`。页面业务规则和完整 API 字段不在这里维护；架构边界见 [服务架构](architecture.md)。
@@ -53,7 +66,8 @@ frontend/
 │  ├─ layouts/          # 公共和作者布局
 │  ├─ views/            # 路由页面
 │  ├─ router/           # 路由域、守卫、查询解析和滚动行为
-│  ├─ stores/           # Pinia 客户端状态
+│  ├─ composables/      # 页面会话、表单及跨页面复用的业务操作
+│  ├─ stores/           # 文章流、分类字典及 Pinia 认证和 UI 状态
 │  ├─ request/          # HTTP 客户端、API 适配器和响应 Schema
 │  ├─ services/         # 跨组件运行机制与能力门禁
 │  ├─ security/         # Markdown 内容安全边界
@@ -81,6 +95,8 @@ frontend/
 
 - 请求、响应和参数类型由 `@hey-api/typescript` 生成；wire 响应的运行时 Schema 由 Hey API Zod 插件从同一份 OpenAPI definitions 生成。
 - 请求适配器通过生成的 Zod Schema 校验响应，并由 `parseBoundary` 将失败转换为 `ApiParseError`；不得恢复等价的手写 wire Schema。
+- [生成配置](../../../frontend/openapi-ts.config.ts) 对 `maxLength` 不超过 500 的字符串按 Unicode 码点校验上限，避免把一个补充平面字符计作两个字符。未声明上限或上限更大时沿用生成器默认规则。修改长度约束时，用 `tests/unit/api-adapters.test.ts` 检查真实适配器的写入响应和列表读取，不能只测表单。
+- 标题和字典名称使用 `src/utils/content-text.ts` 的 `trimContent` 去除首尾 Unicode 空白。标题在构造提交数据时处理，输入框保留作者原文。字典名称的业务限制见[分类与标签](../../modules/taxonomy.md)。
 - OpenAPI 生成器暂未表达的约束只能保留最小后置不变量；当前只有文章 `tagIds` 的 `uniqueItems` 检查。运行时配置、URL query、localStorage、用户导入数据和第三方接口仍按各自边界校验。
 - 领域类型只表达真实语义差异，例如分页索引转换、编辑器 `content` 与 `markdown` 的语义差异、多个接口组合的 ViewModel 或 UI 状态。字段和含义完全一致时直接使用生成类型。
 
@@ -95,7 +111,7 @@ frontend/
 
 - wire 字段、路径和参数以 OpenAPI 为准；前端内部字段只有在存在明确领域差异时才另命名。
 - 版本控制请求使用契约规定的版本头；错误在 HTTP 边界统一为稳定错误类型，保留状态码、`detail` 及可用的 Problem Details 字段。页面不得依赖 Axios 原始错误结构。
-- 分页请求一次只负责一页并返回契约分页信息。调用方负责下一页、追加、去重、失败页重试和 `hasNextPage` 判断。
+- 文章列表接口每次请求一页，文章流负责追加、去重、失败页重试和结束判断。分类和标签选择器需要完整字典，适配器按页读取全部结果。管理字典的 `composables/author-dictionary.ts` 负责取消过期读取、按 ID 去重和保留较新版本。两项并行读取都成功后才更新选项；任一失败时取消同组另一项，离页后停止继续翻页。
 - 文章列表的排序值必须来自 OpenAPI 允许范围；未指定时使用契约约定的默认值。不要在不同页面重复拼接排序参数。
 
 ### Mock、路由和测试
@@ -106,6 +122,20 @@ frontend/
 - 测试可观察行为：路径、方法、参数、请求体、响应映射、错误行为、分页、重试和页面状态。不要测试生成文件的内部结构、字段复制实现或 adapter 是否存在。
 
 ## 常见修改路径
+
+| 要改的行为 | 从哪里开始 | 重点验证 |
+| --- | --- | --- |
+| 首页文章、分页、筛选 | `views/public/HomeView.vue`、`composables/use-home-articles.ts`、`stores/article-feed.ts` | `home-pagination.test.ts`、`home-articles.test.ts`；旧 `/articles` 地址也走首页 |
+| 普通搜索、AI 搜索、浏览器返回 | `router/query.ts`、`HomeView.vue`、`services/public-ai-search.ts` | `home-search-history.test.ts`、`home-scenes.spec.ts` |
+| 新建、切换和保存文章 | `views/author/ArticleEditorView.vue`、`components/editor/ArticleEditorSession.vue`、`composables/use-editor-draft.ts` | `editor-navigation.test.ts`、`editor-draft.test.ts` |
+| 保存冲突与结果不明 | `components/editor/SaveRecovery.vue`、`components/editor/ArticleEditorSession.vue` | `editor-navigation.test.ts`：读回只查询，确认后才允许下一次保存 |
+| 分类与标签写入 | `composables/use-author-taxonomy.ts`、`composables/author-dictionary.ts`、`components/editor/TaxonomyDialog.vue` | `taxonomy-recovery.test.ts`、`article-editor-tag-management.test.ts`：字典页和编辑器共享写入规则，只有编辑器联动草稿 |
+| 图片上传、保存快照与取消 | `components/editor/RichMarkdownEditor.vue`、`services/image-lifecycle.ts` | `image-lifecycle.test.ts`、`task-9-article-image.spec.ts`：分别检查提交时、提交后和离页后的图片 |
+| 保存期间切页或退出 | `composables/use-write-navigation.ts`、`layouts/AuthorLayout.vue` | `editor-navigation.test.ts`、`task-9-article-image.spec.ts`：延迟导航、退出前的图片取消和会话清除 |
+| 登录和写操作授权 | `services/auth-session.ts`、`services/mutation-guard.ts` | `auth-state.test.ts`、`mutation-guard.test.ts` |
+| AI 任务状态 | `services/ai-run.ts` | `ai-run.test.ts`、`ai-workflows.spec.ts` |
+
+组件独有的显示状态留在组件内。需要协调请求、表单和路由时，先查已有的 Composable。只有跨页面共享的状态才需要应用级实例。作者测试替身在 `tests/fixtures/fake-author.ts`，直接复用真实运行时的类型。
 
 ### 修改页面或交互
 
@@ -144,11 +174,13 @@ AI 的适配器、生命周期、控件及结果边界见[前端实现映射](ai
 
 | 命令 | 覆盖范围 | 外部依赖 |
 | --- | --- | --- |
-| `pnpm typecheck` | Vue 与 TypeScript 静态检查 | 无后端 |
+| `pnpm typecheck` | 检查应用、单元测试、组件测试、E2E 和测试配置 | 无后端 |
+| `pnpm lint` | 用 Oxlint 检查 `src`、`tests` 和 `scripts`，跳过生成代码 | 无后端 |
+| `pnpm format <文件路径>` | 用 Oxfmt 格式化指定文件，仅传入本次要整理的路径 | 会写入文件 |
 | `pnpm test:unit` | `tests/unit/**/*.test.ts`，Node 环境 | 无后端 |
 | `pnpm test:component` | `tests/component/**/*.test.ts`，jsdom 环境 | 默认使用测试替身或注入依赖 |
 | `pnpm build` | 类型检查并生成 `dist/` 生产产物 | 无后端 |
-| `pnpm check` | 在临时目录重新生成 API 类型与 Zod Schema，按字节检查当前工作区无漂移，再执行类型检查、单元测试、组件测试和生产构建 | 无后端、无浏览器 |
+| `pnpm check` | 在临时目录重新生成 API 类型与 Zod Schema，按字节检查当前工作区无漂移，再执行规范检查、类型检查、单元测试、组件测试和生产构建 | 无后端、无浏览器 |
 | `pnpm test:e2e` | Playwright 开发验收桌面视口，自动启动 development Vite server，排除 `tests/e2e/t13` | 本地 Microsoft Edge |
 | `pnpm test:e2e:production` | `tests/e2e/t13` 对预构建产物执行生产验收 | 先执行 `pnpm build`；本地 Microsoft Edge |
 | `pnpm test:coverage` | Vitest V8 覆盖率报告 | 无浏览器 |

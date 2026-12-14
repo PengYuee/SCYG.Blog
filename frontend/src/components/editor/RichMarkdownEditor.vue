@@ -4,28 +4,33 @@ import "md-editor-v3/lib/style.css"
 import type { ImageLifecycle } from "@/services/image-lifecycle"
 
 /** 富文本编辑器属性。 */
-const props = defineProps<{ readonly modelValue: string; readonly images: ImageLifecycle }>()
+const props = defineProps<{
+  readonly modelValue: string
+  readonly images: Pick<ImageLifecycle, "upload" | "retainForCancel">
+  readonly canUpload?: () => boolean
+}>()
 /** Markdown 模型更新事件。 */
-const emit = defineEmits<{ "update:modelValue": [value: string]; uploadFailure: [] }>()
+const emit = defineEmits<{ "update:modelValue": [value: string]; uploadFailure: []; uploading: [busy: boolean] }>()
+let batches = 0
 
 /** 上传图片成功后才把远程地址交给编辑器插入。 */
 async function uploadImages(files: File[], callback: (urls: string[]) => void): Promise<void> {
-  const results = await Promise.allSettled(files.map((file) => props.images.upload(file)))
-  const urls: string[] = []
-  let uploadSucceeded = true
-  for (const result of results) {
-    if (result.status === "rejected") {
-      uploadSucceeded = false
-    } else {
-      urls.push(result.value)
+  if (props.canUpload && !props.canUpload()) return
+  batches++
+  emit("uploading", true)
+  try {
+    const results = await Promise.allSettled(files.map(file => props.images.upload(file)))
+    const urls = results.flatMap(result => result.status === "fulfilled" ? [result.value] : [])
+    if (urls.length !== files.length) {
+      props.images.retainForCancel(urls)
+      emit("uploadFailure")
+      return
     }
+    callback(urls)
+  } finally {
+    batches--
+    emit("uploading", batches > 0)
   }
-  if (!uploadSucceeded) {
-    props.images.retainForCancel(urls)
-    emit("uploadFailure")
-    return
-  }
-  callback(urls)
 }
 </script>
 

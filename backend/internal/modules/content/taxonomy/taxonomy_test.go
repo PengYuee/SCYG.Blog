@@ -47,6 +47,41 @@ func Test_TagModel_nullableModifiedTime_fallsBackToCreationTime(t *testing.T) {
 	}
 }
 
+func TestTagResultsPreserveOrderAndModificationTimes(t *testing.T) {
+	created := time.Date(2026, 7, 12, 12, 0, 0, 0, time.UTC)
+	updated := created.Add(time.Hour)
+	rows := []tagProjectionRow{
+		{ID: 2, Name: " Rust ", Version: 3, CreatedAt: created, UpdatedAt: &updated},
+		{ID: 1, Name: "Go", Version: 1, CreatedAt: created},
+	}
+	items, err := tagResults(rows)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("tags = %+v, err = %v", items, err)
+	}
+	if items[0].ID != 2 || items[0].Name != "Rust" || items[0].Version != 3 || !items[0].ModifiedAt.Equal(updated) ||
+		items[1].ID != 1 || !items[1].ModifiedAt.Equal(created) {
+		t.Fatalf("unexpected tags: %+v", items)
+	}
+	rows[1].Version = 0
+	if partial, err := tagResults(rows); !errors.Is(err, ErrInvalidData) || partial != nil {
+		t.Fatalf("invalid tag returned partial results: %+v, err = %v", partial, err)
+	}
+}
+
+func TestArticleTypeProjectionKeepsImageAndLegacyTimestamp(t *testing.T) {
+	created := time.Date(2026, 7, 12, 12, 0, 0, 0, time.UTC)
+	image := "news.png"
+	row := articleTypeProjectionRow{ID: 1, Name: " News ", Image: &image, Meun: 7, Version: 2, CreatedAt: created}
+	item, err := articleTypeResultFromProjection(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image = "changed.png"
+	if item.Name != "News" || item.Image == nil || *item.Image != "news.png" || item.Meun != 7 || !item.ModifiedAt.Equal(created) {
+		t.Fatalf("unexpected article type: %+v", item)
+	}
+}
+
 func TestTaxonomyOrder_usesOpenAPISortValues(t *testing.T) {
 	tests := map[string]string{
 		"createdAt":  "created_at ASC, id ASC",

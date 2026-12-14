@@ -22,6 +22,7 @@ const articleFixture = (markdown = "## 安全目录\n\n```ts\nconst title = 'saf
   digest: "在共享边界内安全呈现 Markdown。",
   markdown,
   articleTypeId: 7,
+  articleType: { id: 7, name: "前端", imageUrl: null },
   tagIds: [3, 5],
   status: 1,
   support: 12,

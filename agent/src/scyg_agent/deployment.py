@@ -2,7 +2,6 @@
 
 import os
 import sys
-from pathlib import Path
 from typing import Final
 
 import anyio
@@ -26,6 +25,7 @@ from scyg_agent.deployment_contracts import (
     DeploymentSettings,
     DeploymentSetupError,
 )
+from scyg_agent.migration_assets import migration_config
 
 __all__ = [
     "ADMIN_ROLE",
@@ -109,7 +109,7 @@ def _run_agent_migrations(settings: DeploymentSettings) -> None:
     previous_url = os.environ.get("SCYG_AGENT_DATABASE_URL")
     os.environ["SCYG_AGENT_DATABASE_URL"] = settings.agent_database_url.get_secret_value()
     try:
-        command.upgrade(Config(Path(__file__).with_name("alembic.ini")), "head")
+        command.upgrade(Config(migration_config(__file__)), "head")
     finally:
         if previous_url is None:
             del os.environ["SCYG_AGENT_DATABASE_URL"]

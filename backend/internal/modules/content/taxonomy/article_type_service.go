@@ -23,7 +23,7 @@ func (service *Service) CreateArticleType(ctx context.Context, command CreateArt
 	var image *string
 	var result ArticleTypeResult
 	err = service.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		repo := newRepository(tx)
+		repo := &Repository{db: tx}
 		id, nextErr := repo.nextArticleTypeID(ctx)
 		if nextErr != nil {
 			return nextErr
@@ -78,7 +78,7 @@ func (service *Service) PatchArticleType(ctx context.Context, command PatchArtic
 	}
 	var result ArticleTypeResult
 	err := service.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		repo := newRepository(tx)
+		repo := &Repository{db: tx}
 		entity, err := repo.findArticleType(ctx, command.ID, true)
 		if err != nil {
 			return err
@@ -146,7 +146,7 @@ func (service *Service) DeleteArticleType(ctx context.Context, command DeleteArt
 		return permission()
 	}
 	err := service.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		repo := newRepository(tx)
+		repo := &Repository{db: tx}
 		entity, err := repo.findArticleType(ctx, command.ID, true)
 		if err != nil {
 			return err

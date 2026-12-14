@@ -3,8 +3,8 @@ version: '3'
 vars:
   BINARY: api
   MODULE: github.com/PengYuee/SCYG.Blog/backend
-  GO_VERSION: 1.26.8
-  GO_IMAGE: golang:1.26.8-bookworm@sha256:dc9ad6c05acc7a88e5b71bde60a5fe3bd4b9f0db209011711b464107438a8107
+  GO_VERSION: 1.26.12
+  GO_IMAGE: golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
   POSTGRES_IMAGE: postgres:17.5@sha256:aadf2c0696f5ef357aa7a68da995137f0cf17bad0bf6e1f17de06ae5c769b302
   TASK_VERSION: v3.49.1
   GOFUMPT_CMD: go run mvdan.cc/gofumpt@v0.10.0
