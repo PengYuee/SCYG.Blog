@@ -36,7 +36,9 @@ func TestUserFromRecord_requiresVerifiedIdentity(t *testing.T) {
 		t.Fatalf("user=%+v err=%v", value, err)
 	}
 	for _, tc := range []struct{ issuer, subject string }{
-		{"", subject}, {" " + issuer, subject}, {issuer, "admin"},
+		{"", subject},
+		{" " + issuer, subject},
+		{issuer, "admin"},
 		{issuer, "00000000-0000-0000-0000-000000000000"},
 	} {
 		record.IAMIssuer, record.IAMUserID = tc.issuer, tc.subject

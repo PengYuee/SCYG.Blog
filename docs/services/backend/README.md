@@ -64,6 +64,8 @@ Blog↔Agent 联合部署定义位于仓库根 `compose.yaml`，从仓库根选�
 
 [后端工作流](../../../.github/workflows/backend-quality.yml)的静态检查和数据库任务关闭跨运行 Go 缓存，直接下载公开依赖。仅变更前端权限常量也触发检查；交付时必须同时跟踪两端生成文件。
 
+数据库任务会先生成 Proto 绑定，按 `integration` 和 `-race` 预编译测试包，不执行用例。随后 `task qa:database` 仍完整执行迁移往返、集成测试和 E2E。排查超时时先区分预编译步骤和实际测试步骤；`command_timeout` 约束整个子命令，不是单个用例的时限。
+
 镜像任务叠加 [CI 专用配置](../../../backend/compose.ci.yaml)，为容器用户准备独立 Redis、三把一次性私钥和独立会话密钥。迁移、API、SBOM 和漏洞扫描共用本次构建的 `scyg-blog-backend:ci`。临时签发方不提供登录服务，不能替代[真实会话冒烟](../agent/operations.md#完整门禁与运行证据)。
 
 ## 开发指南

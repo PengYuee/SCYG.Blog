@@ -157,6 +157,11 @@ jobs:
       - uses: go-task/setup-task@01a4adf9db2d14c1de7a560f09170b6e0df736aa # v2.1.0
         with:
           version: ${{ env.TASK_VERSION }}
+      # 先填充本作业的竞态编译缓存。两分钟的集成命令时限仍用于完整测试。
+      - name: Compile integration tests before the database timeout starts
+        run: |
+          task proto:generate
+          go test -race -tags=integration -c -o /dev/null ./...
       - name: Materialize strict QA configuration
         run: |
           QA_CONFIG="$RUNNER_TEMP/config.qa.yaml"
