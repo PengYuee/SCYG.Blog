@@ -20,7 +20,9 @@ task qa:agent:static
 
 [GitHub Actions](../../../.github/workflows/agent-quality.yml) 将测试和依赖审计分成两个独立作业。`task qa:agent:ci` 只执行前者，保留 90% 覆盖率、密钥扫描和部署合同检查。`Agent dependency audit` 单独扫描锁定的生产依赖，保存未过滤的 `agent-dependency-audit` 报告 30 天。每周一 02:17 UTC（北京时间 10:17）还会单独执行审计，不启动测试数据库。
 
-[开发例外](../../../agent/scripts/development_audit.py)只适用于 `orjson 3.11.9` 的 `PYSEC-2026-4403`、`PYSEC-2026-4405` 和 `PYSEC-2026-4406`。仅在审计报告明确没有修复版本且早于 **2027-01-13 00:00 UTC** 时逐条警告并放行。已有修复版本、其他公告、异常项目状态或审计失败均阻止通过。到期后仍有相关公告时自动阻止通过，不自动延期。
+[开发例外](../../../agent/scripts/development_audit.py)只适用于 `orjson 3.11.9` 的 `PYSEC-2026-4403`、`PYSEC-2026-4405` 和 `PYSEC-2026-4406`。同一公告以 GHSA 编号上报时，编号须命中脚本中的精确对应关系，且报告的 `aliases` 须包含对应的 PYSEC 编号。保留每条告警，不按包名或相似标题放行。
+
+仅在审计报告明确没有修复版本且早于 **2027-01-13 00:00 UTC** 时应用上述例外，不自动延期。其他公告（包括 Pillow 的 `GHSA-rr9w-vmjp-9cg9`）、已有修复版本、异常项目状态或审计失败均阻止通过。
 
 开发 CI 通过不代表生产依赖安全。`task qa:agent:static` 和 `task qa:agent` 仍执行无例外审计。交付前在 `agent/` 下使用固定版本执行 `uv audit --preview-features audit-command --locked --no-dev`，不得用开发例外代替。上游发布修复后，更新锁文件、重新审计并验证 Agent 和 checkpoint 兼容性，再移除不需要的例外。
 

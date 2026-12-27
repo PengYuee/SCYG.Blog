@@ -11,7 +11,19 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 
 REPORT: Final = TypeAdapter[JsonValue](JsonValue)
 EXPIRES: Final = date(2027, 1, 13)
-ADVISORIES: Final = frozenset({"PYSEC-2026-4403", "PYSEC-2026-4405", "PYSEC-2026-4406"})
+# 只接受原三项公告。以 GHSA 编号上报时还必须由报告确认其对应的 PYSEC 编号。
+ADVISORIES: Final = {
+    "GHSA-8w9h-qcf8-jg86": "PYSEC-2026-4403",
+    "GHSA-xx49-6mph-j9xm": "PYSEC-2026-4405",
+    "GHSA-x24x-6cph-g679": "PYSEC-2026-4406",
+}
+
+
+def _approved(advisory: str, aliases: JsonValue) -> bool:
+    if advisory in ADVISORIES.values():
+        return True
+    expected = ADVISORIES.get(advisory)
+    return expected is not None and isinstance(aliases, list) and expected in aliases
 
 
 def evaluate(raw: str, exit_code: int, today: date) -> int:
@@ -48,7 +60,7 @@ def evaluate(raw: str, exit_code: int, today: date) -> int:
                 "dependency": {"name": "orjson", "version": "3.11.9"},
                 "id": str(advisory),
                 "fix_versions": [],
-            } if advisory in ADVISORIES and today < EXPIRES:
+            } if today < EXPIRES and _approved(advisory, finding.get("aliases")):
                 print(
                     f"::warning::orjson 3.11.9 {advisory} 无修复版。开发例外至 {EXPIRES} 00:00 UTC"
                 )
