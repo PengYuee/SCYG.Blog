@@ -74,7 +74,7 @@ async def test_cancellation_rejects_missing_or_completed_run(
 ) -> None:
     script = ScriptedSession([FakeResult(_row(status) if status is not None else None)])
     with pytest.raises(ControlError) as failure:
-        await run_cancellation.cancel_in_session(
+        _ = await run_cancellation.cancel_in_session(
             session(monkeypatch, script),
             "user-cancel",
             str(RUN_ID),
@@ -101,10 +101,11 @@ async def test_cancellation_revokes_admission_and_journals_once(
         return NOW
 
     monkeypatch.setattr(run_cancellation, "database_now", fixed_clock)
-    for _ in range(2):
-        await run_cancellation.cancel_in_session(
+    for expected_change in (True, False):
+        changed = await run_cancellation.cancel_in_session(
             value, "user-cancel", str(RUN_ID), ContentScope.AUTHOR, "agent_events"
         )
+        assert changed is expected_change
 
     assert row.status == RunStatus.CANCELLED.value
     assert row.revision == expected_revision

@@ -28,6 +28,14 @@ worker_poll_milliseconds = 100
 worker_error_backoff_seconds = 1
 worker_drain_seconds = 10
 
+# 本机默认文本控制台。另设环境变量 SCYG_LOG_ROOT（绝对路径）启用 blog-agent 文件。
+# 容器镜像默认 JSON 控制台，不写文件。
+# log_format = "text"
+log_max_bytes = 50000000
+log_max_total_bytes = 500000000
+log_max_age_days = 7
+log_auto_clean = true
+
 # Every Agent replica must share this policy and Redis key prefix.
 # Public uses at most one local slot; worker_concurrency must remain greater than 1.
 [public_search]

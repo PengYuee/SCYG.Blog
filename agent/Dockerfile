@@ -18,6 +18,7 @@ RUN python src/scyg_agent/contract_generation.py generate
 RUN uv sync --frozen --no-dev --no-editable
 
 FROM python:3.12.13-slim-bookworm@sha256:76d4b7b6305788c6b4c6a19d6a22a3921bf802e9af4d5e1e5bd771208dba74bf AS runtime
+ENV SCYG_AGENT_LOG_FORMAT=json
 ENV PATH=/opt/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TMPDIR=/var/tmp/scyg-agent
 RUN groupadd --system --gid 10001 scyg-agent && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin scyg-agent && mkdir -p /app /var/tmp/scyg-agent && chown 10001:10001 /var/tmp/scyg-agent && chmod 0750 /var/tmp/scyg-agent
 COPY --from=builder /opt/venv /opt/venv

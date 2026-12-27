@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from scyg_agent.adapters.redis.public_controls import PublicControlsUnavailableError
 from scyg_agent.domain.runs import ContentScope, ExecutionOwnerId, RuntimeKind
 from scyg_agent.domain.runs.repository import ClaimRequest, RunLease
+from scyg_agent.observability.events import Event, RunLog
 
 from .config import WorkerConfig
 from .contracts import WorkerDependencies
@@ -218,6 +219,11 @@ class Worker:
                     self._drained.set()
             # All runner children have exited before freeing the distributed slot.
             await self._release_public(token)
+            if not alive["valid"]:
+                # The public slot renewer is a sibling, outside the Run attempt context.
+                RunLog(str(lease.run_id), ContentScope.PUBLIC, attempt=lease.attempt).emit(
+                    Event.LEASE_LOST
+                )
 
     async def _execute(self, lease: RunLease) -> None:
         """占用统一信号量并在所有退出路径释放预留."""

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated, ClassVar, Final, Self, override
+from typing import Annotated, ClassVar, Final, Literal, Self, override
 
 from pydantic import (
     AnyHttpUrl,
@@ -170,6 +170,11 @@ class ApplicationSettings(BaseSettings):
     worker_poll_milliseconds: PositiveSeconds = 100
     worker_error_backoff_seconds: PositiveSeconds = 1
     worker_drain_seconds: PositiveSeconds = 10
+    log_format: Literal["text", "json"] = "text"
+    log_max_bytes: Annotated[int, Field(gt=0)] = 50_000_000
+    log_max_total_bytes: Annotated[int, Field(gt=0)] = 500_000_000
+    log_max_age_days: Annotated[int, Field(gt=0)] = 7
+    log_auto_clean: bool = True
     feature_flags: FeatureFlags = FeatureFlags()
 
     @model_validator(mode="after")

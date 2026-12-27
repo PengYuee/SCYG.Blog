@@ -5,6 +5,7 @@ from hashlib import sha256
 from typing import Final
 
 import anyio
+from sqlalchemy.exc import SQLAlchemyError
 
 from scyg_agent.adapters.redis import (
     RedisStreamKind,
@@ -26,6 +27,8 @@ from scyg_agent.domain.ports.idempotency import AuditMetadata
 from scyg_agent.domain.ports.terminal_commit import (
     TerminalCommitRequest,
     TerminalCommitted,
+    TerminalLeaseLost,
+    TerminalReplay,
     TerminalResult,
 )
 from scyg_agent.domain.runs import (
@@ -47,6 +50,7 @@ from scyg_agent.domain.runs.repository import (
     RenewRequest,
     RunLease,
 )
+from scyg_agent.observability.events import Event, current_attempt, observe_attempt
 
 from .config import WorkerConfig
 from .contracts import WorkerDependencies
@@ -106,21 +110,30 @@ async def execute_lease(
         or lease.cancellation_requested_at is not None
     ):
         return
-    admitted = await finish_persistence(
-        dependencies.repository.renew(
-            RenewRequest(
-                LeaseGuard(lease.run_id, lease.owner, lease.token, lease.revision, now),
-                config.lease_duration,
+    guard = LeaseGuard(lease.run_id, lease.owner, lease.token, lease.revision, now)
+    with observe_attempt(loaded) as log:
+        try:
+            admitted = await finish_persistence(
+                dependencies.repository.renew(RenewRequest(guard, config.lease_duration))
             )
-        )
-    )
-    if not isinstance(admitted, Renewed):
-        return
-    lease = admitted.lease
+            if isinstance(admitted, Renewed):
+                log.emit(Event.STARTED)
+                await _execute_attempt(loaded, admitted.lease, dependencies, config)
+            elif isinstance(admitted, LeaseLost):
+                _lease_lost()
+        except SQLAlchemyError:
+            log.emit(Event.PERSISTENCE_FAILED, started=log.started)
+            raise
+
+
+async def _execute_attempt(
+    loaded: Run, lease: RunLease, dependencies: WorkerDependencies, config: WorkerConfig
+) -> None:
     try:
         if dependencies.stream_store is not None:
             await dependencies.stream_store.activate_attempt(loaded.id, lease.attempt)
     except StaleAttemptError:
+        _lease_lost()
         return
     except RedisUnavailableError:
         await _commit_failure(
@@ -238,29 +251,49 @@ async def _commit_agent(
             RunFailed(event_id(run, "agent_failed"), command_id, now, run.id, lease.revision + 1),
         )
     guard = LeaseGuard(run.id, lease.owner, lease.token, lease.revision, now)
-    committed = await finish_persistence(
-        dependencies.terminal_committer.commit(
-            _commit_request(
-                run,
-                guard,
-                status,
-                events,
-                result=result,
-                error_code=failure.kind.value if failure is not None else None,
-                error_message=failure.message if failure is not None else None,
-                interaction_payload=(
-                    outcome.request.model_dump(mode="json")
-                    if isinstance(outcome, AgentWaitingForApproval)
-                    else None
-                ),
-                interaction_kind=(
-                    outcome.request.kind
-                    if isinstance(outcome, AgentWaitingForApproval)
-                    else "confirmation"
-                ),
-            )
-        )
+    request = _commit_request(
+        run,
+        guard,
+        status,
+        events,
+        result=result,
+        error_code=failure.kind.value if failure is not None else None,
+        error_message=failure.message if failure is not None else None,
+        interaction_payload=(
+            outcome.request.model_dump(mode="json")
+            if isinstance(outcome, AgentWaitingForApproval)
+            else None
+        ),
+        interaction_kind=(
+            outcome.request.kind if isinstance(outcome, AgentWaitingForApproval) else "confirmation"
+        ),
     )
+    return await _commit(dependencies, request)
+
+
+def _lease_lost() -> None:
+    log = current_attempt()
+    if log is not None:
+        log.emit(Event.LEASE_LOST, started=log.started)
+
+
+async def _commit(dependencies: WorkerDependencies, request: TerminalCommitRequest) -> bool:
+    """Log only accepted state changes, before the best-effort Redis notification."""
+    committed = await finish_persistence(dependencies.terminal_committer.commit(request))
+    log = current_attempt()
+    if log is not None:
+        if isinstance(committed, TerminalCommitted):
+            event = {
+                RunStatus.SUCCEEDED: Event.SUCCEEDED,
+                RunStatus.WAITING_INPUT: Event.WAITING,
+                RunStatus.FAILED: Event.FAILED,
+                RunStatus.CANCELLED: Event.CANCELLED,
+            }[committed.run.status]
+            log.emit(event, error_code=request.error_code, started=log.started)
+        elif isinstance(committed, TerminalLeaseLost):
+            _lease_lost()
+        elif not isinstance(committed, TerminalReplay):
+            log.emit(Event.REJECTED, started=log.started)
     return isinstance(committed, TerminalCommitted)
 
 
@@ -291,6 +324,7 @@ async def _renew(
             case LeaseLost():
                 ownership["active"] = False
                 execution_scope.cancel()
+                _lease_lost()
                 return
 
 
@@ -355,15 +389,12 @@ async def _commit_failure(
         ),
     )
     guard = LeaseGuard(run.id, lease.owner, lease.token, lease.revision, now)
-    _ = await finish_persistence(
-        dependencies.terminal_committer.commit(
-            _commit_request(
-                run,
-                guard,
-                RunStatus.FAILED,
-                events,
-                error_code=error_code,
-                error_message=error_message,
-            )
-        )
+    request = _commit_request(
+        run,
+        guard,
+        RunStatus.FAILED,
+        events,
+        error_code=error_code,
+        error_message=error_message,
     )
+    _ = await _commit(dependencies, request)

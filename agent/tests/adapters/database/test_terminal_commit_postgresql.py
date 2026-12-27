@@ -170,9 +170,10 @@ async def test_cancellation_prevents_stale_terminal_commit(
     lease, request = await _seed_request(sessions, "cancel")
     async with sessions.begin() as session:
         if immediate:
-            await cancel_in_session(
+            changed = await cancel_in_session(
                 session, "user-terminal", str(lease.run_id), ContentScope.AUTHOR, "agent_events"
             )
+            assert changed
         else:
             # Exercise the separate terminal SQL contract for a preexisting active marker.
             row = (

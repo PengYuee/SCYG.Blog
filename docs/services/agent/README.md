@@ -45,6 +45,8 @@ uv run --locked --no-sync scyg-agent setup --admin-url "postgresql://admin@local
 
 配置文件优先于同名 `SCYG_AGENT_*` 环境变量，再回退到类型默认值。默认读取当前工作目录的 `agent.toml`；其他位置用 `SCYG_AGENT_CONFIG_FILE` 指定。不要提交本地 TOML、`.env` 或凭据。配置字段以[配置模型](../../../agent/src/scyg_agent/config.py)和[模板](../../../agent/agent.toml.example)为准。
 
+`run` 默认输出本地时间的文本日志。启动前将 `SCYG_LOG_ROOT` 设为工作区外的可信绝对目录，可同时将任务事件写入 `blog-agent/` 下的单行 JSON 文件。每个目录只供一个进程管理，滚动和清理参数见配置模板。运行镜像默认 `SCYG_AGENT_LOG_FORMAT=json`，只写标准错误。按 Blog 访问日志的 `run_id` 查询任务，`attempt` 区分多次执行；`model.failed` 说明模型调用失败，任务是否失败以 `run.failed` 为准。
+
 ## 合同生成与检查
 
 从仓库根目录重新生成并刷新已安装包（首次安装同样使用此入口）：

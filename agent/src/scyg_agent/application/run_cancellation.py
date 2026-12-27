@@ -21,13 +21,13 @@ _TERMINAL_RUN: Final = ("FAILED_PRECONDITION", "Run 已结束,不能取消")
 
 async def cancel_in_session(
     session: AsyncSession, user_id: str, run_id: str, content_scope: ContentScope, channel: str
-) -> None:
-    """Terminate the Run, revoke execution, and journal the change without committing."""
+) -> bool:
+    """Report whether this transaction actually changed the Run to cancelled."""
     run = await lock_owned_run(session, user_id, run_id, content_scope)
     if run.status in {"succeeded", "failed"}:
         raise ControlError(*_TERMINAL_RUN)
     if run.status == "cancelled":
-        return
+        return False
 
     now = await database_now(session)
     previous = RunStatus(run.status)
@@ -64,3 +64,4 @@ async def cancel_in_session(
         ),
         channel,
     )
+    return True

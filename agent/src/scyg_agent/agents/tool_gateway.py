@@ -4,7 +4,7 @@ import hashlib
 import json
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Protocol, assert_never
 from uuid import uuid4
 
 import anyio
@@ -31,6 +31,7 @@ from scyg_agent.adapters.blog_grpc.contracts import FailureKind as BlogFailureKi
 from scyg_agent.adapters.embedding import EmbeddingError
 from scyg_agent.adapters.vector_store import VectorStoreError
 from scyg_agent.domain.runs import ContentScope, RunId, ToolCallId
+from scyg_agent.observability.events import Event, current_attempt
 from scyg_agent.rag_search_settings import RagSearchSettings
 
 from .context import AgentRequestContext
@@ -77,6 +78,27 @@ class BlogToolFailureError(Exception):
         """仅携带稳定的依赖重试策略."""
         self.retryable = retryable
         super().__init__("Agent Blog tool failed")
+
+
+def _log_retrieval_failure(error: EmbeddingError | VectorStoreError | BlogToolFailureError) -> None:
+    log = current_attempt()
+    if log is None:
+        return
+    match error:
+        case EmbeddingError():
+            log.emit(
+                Event.RAG_UNAVAILABLE,
+                error_code=error.kind.value,
+                provider_status=error.status_code,
+            )
+            return
+        case VectorStoreError():
+            log.emit(Event.RAG_UNAVAILABLE, error_code="vector_error")
+            return
+        case BlogToolFailureError():
+            log.emit(Event.RAG_UNAVAILABLE, error_code="tool_error")
+            return
+    assert_never(error)
 
 
 class BlogReadGateway:
@@ -205,7 +227,8 @@ class BlogReadGateway:
 
                     try:
                         return await rag.search(args.query, args.max_results, context, read)
-                    except (EmbeddingError, VectorStoreError, BlogToolFailureError):
+                    except (EmbeddingError, VectorStoreError, BlogToolFailureError) as error:
+                        _log_retrieval_failure(error)
                         if budget is not None:
                             budget.check_deadline()
                 return await self._rag_unavailable(context, args.query)

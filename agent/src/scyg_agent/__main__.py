@@ -17,6 +17,7 @@ from scyg_agent.config import (
     sanitize_validation_error,
 )
 from scyg_agent.local_setup import LocalSetupStageError, setup_local_database
+from scyg_agent.observability.logging import service_logging
 
 USAGE: Final = "用法: scyg-agent [--help|--check|setup [--admin-url URL]|run]"
 HELP: Final = """用法: scyg-agent [--help|--check|setup [--admin-url URL]|run]
@@ -97,7 +98,8 @@ def configure_event_loop_policy(
 def _serve(settings: ApplicationSettings) -> None:
     """在 AnyIO asyncio 后端运行唯一生产应用."""
     configure_event_loop_policy()
-    anyio.run(run_application, settings)
+    with service_logging(settings):
+        anyio.run(run_application, settings)
 
 
 def _invalid_configuration(error: ValidationError) -> int:

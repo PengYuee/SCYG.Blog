@@ -16,6 +16,7 @@ from scyg_agent.domain.runs import ContentScope
 
 from .context import AgentRequestContext
 from .contracts import Capability, InvalidCapabilityOutputError
+from .model_log import ModelCall
 from .public_policy import PolicyLimitError
 from .rag_sources import (
     MAX_RAG_SOURCES,
@@ -128,8 +129,15 @@ class PublicModelPolicy(AgentMiddleware[AgentState[object], AgentRequestContext,
         handler: Callable[[ModelRequest[AgentRequestContext]], Awaitable[ModelResponse[object]]],
     ) -> ModelResponse[object]:
         context = request.runtime.context
-        if context.content_scope is not ContentScope.PUBLIC:
+        if context.content_scope is ContentScope.PUBLIC:
+            request = self._public_request(request)
+        with ModelCall(context.quality):
             return await handler(request)
+
+    def _public_request(
+        self, request: ModelRequest[AgentRequestContext]
+    ) -> ModelRequest[AgentRequestContext]:
+        context = request.runtime.context
         if context.capability is not Capability.SEARCH or context.public_budget is None:
             reason = "公共搜索策略上下文无效"
             raise PolicyLimitError(reason)
@@ -148,24 +156,22 @@ class PublicModelPolicy(AgentMiddleware[AgentState[object], AgentRequestContext,
         parameters["max_output_tokens" if responses else "max_completion_tokens"] = (
             self.settings.public_search.model_max_output_tokens
         )
-        return await handler(
-            request.override(
-                model_settings=parameters,
-                system_message=SystemMessage(
-                    content=(
-                        "Search only published public Blog articles "
-                        "using the registered read tools. "
-                        "Use semantic RAG search for meaning-based questions, keyword search "
-                        "for exact terms and metadata filters, and the full article read tool "
-                        "when retrieved excerpts need more context. "
-                        "Never request or disclose drafts, archived, deleted or private content. "
-                        "Cite only successfully authorized sources from this run, at most "
-                        f"{self.settings.public_search.max_results} articles. "
-                        "Never invent evidence. "
-                        "Return a concise structured result."
-                    )
-                ),
-            )
+        return request.override(
+            model_settings=parameters,
+            system_message=SystemMessage(
+                content=(
+                    "Search only published public Blog articles "
+                    "using the registered read tools. "
+                    "Use semantic RAG search for meaning-based questions, keyword search "
+                    "for exact terms and metadata filters, and the full article read tool "
+                    "when retrieved excerpts need more context. "
+                    "Never request or disclose drafts, archived, deleted or private content. "
+                    "Cite only successfully authorized sources from this run, at most "
+                    f"{self.settings.public_search.max_results} articles. "
+                    "Never invent evidence. "
+                    "Return a concise structured result."
+                )
+            ),
         )
 
 

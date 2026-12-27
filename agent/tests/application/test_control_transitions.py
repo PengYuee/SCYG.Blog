@@ -116,7 +116,7 @@ async def test_partial_cancel_batch_aborts_control_transaction(
     script = ScriptedSession([FakeResult(run()), FakeResult(NOW), conflict])
 
     with pytest.raises(ControlError) as error:
-        await cancel_in_session(
+        _ = await cancel_in_session(
             session(monkeypatch, script),
             "user-t12",
             str(RUN_ID),

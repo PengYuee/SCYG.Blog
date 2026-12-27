@@ -45,6 +45,7 @@ from scyg_agent.domain.runs import (
 )
 from scyg_agent.domain.runs.input import RunInput
 from scyg_agent.domain.runs.repository import CreateRunRequest
+from scyg_agent.observability.events import Event, RunLog
 
 from .control_transaction import RUN_NOT_FOUND, ControlError, database_now, validate_json_storage
 from .event_subscription import EventSubscriptionService, OpenedEventStream
@@ -102,6 +103,10 @@ class ControlSnapshot:
     result: object
     interaction: PendingSnapshot | None
     content_scope: ContentScope = field(kw_only=True)
+
+
+def _log_control(event: Event, user_id: str, snapshot: ControlSnapshot) -> None:
+    RunLog(snapshot.run_id, snapshot.content_scope, user_id, snapshot.capability).emit(event)
 
 
 class PublicQuotaPort(Protocol):
@@ -183,6 +188,7 @@ class ControlApplication:
                 if replay is not None:
                     await transaction.rollback()
                     finished = True
+                    _log_control(Event.REPLAYED, user_id, replay)
                     return replay
                 recipe, value_payload, digest = self._prepare_create(
                     capability, raw_json, content_scope
@@ -236,6 +242,7 @@ class ControlApplication:
                 commit_started = True
                 await transaction.commit()
                 finished = True
+                _log_control(Event.CREATED, user_id, snapshot)
             finally:
                 if not finished:
                     # Cancellation also needs cleanup. A lost commit acknowledgement
@@ -244,7 +251,10 @@ class ControlApplication:
                         try:
                             await session.rollback()
                         except (SQLAlchemyError, OSError, RuntimeError):
-                            logging.getLogger(__name__).exception("Public create rollback failed")
+                            # A database traceback may include the Run input as SQL parameters.
+                            logging.getLogger(__name__).log(
+                                logging.ERROR, "Public create rollback failed", exc_info=False
+                            )
                         else:
                             if not commit_started and reservation is not None:
                                 await self._settle_reservation(reservation, refund=True)
@@ -320,22 +330,31 @@ class ControlApplication:
     ) -> ControlSnapshot:
         """Resolve one pending interaction without overwriting its history."""
         async with self._sessions.begin() as session:
-            replay = await self._reserve(session, user_id, key, content_scope)
-            if replay is not None:
-                return replay
-            await resume_in_session(session, user_id, command, content_scope, self._channel)
-            return await self._success(session, user_id, key, command.run_id, content_scope)
+            snapshot = await self._reserve(session, user_id, key, content_scope)
+            event = Event.REPLAYED
+            if snapshot is None:
+                await resume_in_session(session, user_id, command, content_scope, self._channel)
+                snapshot = await self._success(session, user_id, key, command.run_id, content_scope)
+                event = Event.RESUMED
+        _log_control(event, user_id, snapshot)
+        return snapshot
 
     async def cancel(
         self, user_id: str, key: str, run_id: str, *, content_scope: ContentScope
     ) -> ControlSnapshot:
         """Set cancellation and revoke worker admission under the Run lock."""
         async with self._sessions.begin() as session:
-            replay = await self._reserve(session, user_id, key, content_scope)
-            if replay is not None:
-                return replay
-            await cancel_in_session(session, user_id, run_id, content_scope, self._channel)
-            return await self._success(session, user_id, key, run_id, content_scope)
+            snapshot = await self._reserve(session, user_id, key, content_scope)
+            event = Event.REPLAYED
+            if snapshot is None:
+                changed = await cancel_in_session(
+                    session, user_id, run_id, content_scope, self._channel
+                )
+                snapshot = await self._success(session, user_id, key, run_id, content_scope)
+                if changed:
+                    event = Event.CANCELLED
+        _log_control(event, user_id, snapshot)
+        return snapshot
 
     async def _reserve(
         self, session: AsyncSession, user_id: str, key: str, content_scope: ContentScope

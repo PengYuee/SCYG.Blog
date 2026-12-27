@@ -125,9 +125,10 @@ async def test_mixed_runtime_claims_and_cancellation_revokes_lease(
         if lease.owner == ExecutionOwnerId("worker_simple000")
     )
     async with sessions.begin() as session:
-        await cancel_in_session(
+        changed = await cancel_in_session(
             session, "user-t10", str(lease.run_id), ContentScope.AUTHOR, "agent_events"
         )
+        assert changed
     renewal = await repository.renew(
         RenewRequest(
             LeaseGuard(lease.run_id, lease.owner, lease.token, lease.revision, NOW),
@@ -151,11 +152,12 @@ async def test_cancellation_before_claim_prevents_new_lease(
     await _seed(repository, 1)
     run_id = RunId("run_00000000")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    for _ in range(2):
+    for expected_change in (True, False):
         async with sessions.begin() as session:
-            await cancel_in_session(
+            changed = await cancel_in_session(
                 session, "user-t10", str(run_id), ContentScope.AUTHOR, "agent_events"
             )
+            assert changed is expected_change
 
     # When: worker 按正确运行时领取该 Run。
     leases = await repository.claim(
