@@ -110,13 +110,13 @@ func Test_Application_orders_cleanup_worker_around_HTTP_lifecycle(t *testing.T) 
 
 	// When
 	app, err := bootstrap.New(context.Background(), withConfig(t, bootstrap.Options{LogWriter: &bytes.Buffer{}, LifecycleObserver: orderedObserver{events: events}}), dependencies)
-	if err == nil {
-		err = app.Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err == nil {
-		err = app.Shutdown(context.Background())
+	if err := app.Start(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-
+	err = app.Shutdown(t.Context())
 	// Then
 	if err != nil {
 		t.Fatal(err)

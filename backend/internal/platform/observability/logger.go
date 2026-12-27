@@ -17,6 +17,9 @@ const (
 	logTypeKey   = "log_type"
 	timestampKey = "timestamp"
 
+	// 空组名让 message 和 log_type 同处 JSON 顶层。
+	inlineGroupKey = ""
+
 	// AccessMessage 是 HTTP 访问记录的事件名，与异常等应用事件分开。
 	AccessMessage = "http.request"
 )
@@ -97,7 +100,7 @@ func jsonAttr(groups []string, attr slog.Attr) slog.Attr {
 			if attr.Value.String() == AccessMessage {
 				kind = "access"
 			}
-			return slog.Group("", slog.String(messageKey, attr.Value.String()), slog.String(logTypeKey, kind))
+			return slog.Group(inlineGroupKey, slog.String(messageKey, attr.Value.String()), slog.String(logTypeKey, kind))
 		}
 	}
 	return redactAttr(groups, attr)

@@ -34,7 +34,7 @@ func Test_Application_development_login_requires_business_permissions(t *testing
 		return &image.Service{}, nil
 	}
 	path := filepath.Join(t.TempDir(), "development.yaml")
-	yaml := "app:\n  env: development\ndatabase:\n  dsn: postgres://postgres:postgres@localhost:5432/scyg?sslmode=disable\narticle_images:\n  pending_ttl: 2h\n  orphan_grace: 3h\n  cleanup_interval: 30m\n  upload_request_bytes: 2048\n  max_file_bytes: 1024\n  max_pixels: 100\n  max_dimension: 10\n"
+	yaml := "app:\n  env: development\ndatabase:\n  dsn: postgres://database.invalid/scyg\narticle_images:\n  pending_ttl: 2h\n  orphan_grace: 3h\n  cleanup_interval: 30m\n  upload_request_bytes: 2048\n  max_file_bytes: 1024\n  max_pixels: 100\n  max_dimension: 10\n"
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +44,9 @@ func Test_Application_development_login_requires_business_permissions(t *testing
 	// Then
 	if err != nil {
 		t.Fatal(err)
+	}
+	if capturedAuthorizer == nil || capturedAuthor == nil {
+		t.Fatal("开发环境未向图片服务注入授权策略和当前作者")
 	}
 	const localID = "0123456789abcdef0123456789abcdef"
 	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: localID})
@@ -78,8 +81,7 @@ func Test_Application_production_requires_authorized_principal(t *testing.T) {
 		return &image.Service{}, nil
 	}
 	path := filepath.Join(t.TempDir(), "production.yaml")
-	//nolint:gosec // synthetic DSN used only to exercise production authorization wiring.
-	yaml := "app:\n  env: production\nauth:\n  jwt_secret: production-test-secret-012345678901234567890123\ndatabase:\n  dsn: postgres://postgres:postgres@localhost:5432/scyg?sslmode=disable\niam:\n  keys_dir: .\n"
+	yaml := "app:\n  env: production\nauth:\n  jwt_secret: " + rand.Text() + rand.Text() + "\ndatabase:\n  dsn: postgres://database.invalid/scyg\niam:\n  keys_dir: .\n"
 	writeIAMKeys(t, filepath.Dir(path))
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
@@ -90,6 +92,9 @@ func Test_Application_production_requires_authorized_principal(t *testing.T) {
 	// Then
 	if err != nil {
 		t.Fatal(err)
+	}
+	if capturedAuthorizer == nil {
+		t.Fatal("生产环境未向图片服务注入授权策略")
 	}
 	authorizeErr := capturedAuthorizer.Authorize(t.Context(), article.ActionCreateArticle, module.Resource{Kind: "article"})
 	if !errors.Is(authorizeErr, module.ErrPermissionDenied) {
@@ -141,7 +146,7 @@ func Test_Application_development_and_test_reject_unauthenticated_uploads(t *tes
 				return &image.Service{}, nil
 			}
 			path := filepath.Join(t.TempDir(), environment+".yaml")
-			yaml := "app:\n  env: " + environment + "\ndatabase:\n  dsn: postgres://postgres:postgres@localhost:5432/scyg?sslmode=disable\n"
+			yaml := "app:\n  env: " + environment + "\ndatabase:\n  dsn: postgres://database.invalid/scyg\n"
 			if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 				t.Fatal(err)
 			}

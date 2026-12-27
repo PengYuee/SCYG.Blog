@@ -69,14 +69,14 @@ func (app *App) Start(ctx context.Context) error {
 		}
 	}
 	listener, serveErrors, err := app.server.Start()
-	if err == nil && nilLike(listener) {
-		err = errors.New("HTTP 启动返回空监听器")
-	}
-	if err == nil && serveErrors == nil {
-		err = errors.New("HTTP 启动返回空错误通道")
-	}
 	if err != nil {
 		return app.cleanupStartFailure(ctx, fmt.Errorf("绑定 HTTP: %w", err), true)
+	}
+	if nilLike(listener) {
+		return app.cleanupStartFailure(ctx, errors.New("绑定 HTTP: HTTP 启动返回空监听器"), true)
+	}
+	if serveErrors == nil {
+		return app.cleanupStartFailure(ctx, errors.New("绑定 HTTP: HTTP 启动返回空错误通道"), true)
 	}
 	attributes, err := startupAttributes(listener.Addr(), app.config.Docs().Enabled())
 	if err != nil {

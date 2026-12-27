@@ -30,6 +30,11 @@ import (
 
 const logAuthorID = "0123456789abcdef0123456789abcdef"
 
+// 请求只携带 Cookie 名值对。安全属性在登录响应测试中验证。
+func addLogSession(req *http.Request) {
+	req.Header.Add("Cookie", "__Host-blog-session=generation; __Host-blog-session-generation=private-credential")
+}
+
 type logSession struct{ rest.SessionService }
 
 func (logSession) Authenticate(_ context.Context, id string) (identityauth.Principal, error) {
@@ -115,6 +120,9 @@ func accessHandler(t *testing.T, output *bytes.Buffer, root string) http.Handler
 			t.Error(err)
 		}
 	})
+	if handler == nil {
+		t.Fatal("应用未装配 HTTP 处理器")
+	}
 	return handler
 }
 
@@ -140,8 +148,7 @@ func Test_AccessLog_final_response_has_one_correlated_JSON_record(t *testing.T) 
 			req.Header.Set("User-Agent", "Browser/1.0")
 			req.Header.Set("Cookie", "session=private-cookie")
 			if tc.session {
-				req.AddCookie(&http.Cookie{Name: "__Host-blog-session", Value: "generation"})
-				req.AddCookie(&http.Cookie{Name: "__Host-blog-session-generation", Value: "private-credential"})
+				addLogSession(req)
 			}
 			if tc.path == "/api/v1/manage/articles" {
 				req.Header.Set("X-Expected-User-Id", logAuthorID)

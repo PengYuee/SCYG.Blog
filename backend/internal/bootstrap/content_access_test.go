@@ -63,8 +63,7 @@ func TestContentRequiresGrants(t *testing.T) {
 		}
 		t.Run(method+" "+tc.path, func(t *testing.T) {
 			req := httptest.NewRequest(method, "/api/v1/manage/"+tc.path, strings.NewReader(tc.body))
-			req.AddCookie(&http.Cookie{Name: "__Host-blog-session", Value: "generation"})
-			req.AddCookie(&http.Cookie{Name: "__Host-blog-session-generation", Value: "private-credential"})
+			addLogSession(req)
 			req.Header.Set("X-Expected-User-Id", logAuthorID)
 			if tc.media != "" {
 				req.Header.Set("Origin", "https://blog.example.test")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 // 使用启动时可执行文件的摘要，覆盖 IDE 临时构建、未提交源码及没有 .git 的容器构建。
@@ -14,7 +15,7 @@ func executableVersion() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("定位 API 程序: %w", err)
 	}
-	file, err := os.Open(path)
+	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return "", fmt.Errorf("读取 API 程序: %w", err)
 	}

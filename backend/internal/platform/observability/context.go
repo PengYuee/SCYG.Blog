@@ -99,7 +99,7 @@ func generatedAgentRunID(id string) bool {
 	}
 	for i := range len(suffix) {
 		b := suffix[i]
-		if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') {
+		if (b < '0' || b > '9') && (b < 'a' || b > 'f') {
 			return false
 		}
 	}

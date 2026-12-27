@@ -22,7 +22,12 @@ func writeRecord(t *testing.T, file *observability.RollingFile, record string) {
 
 func assertLogContent(t *testing.T, path, want string) {
 	t.Helper()
-	raw, err := os.ReadFile(path)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, readErr := root.ReadFile(filepath.Base(path))
+	err = errors.Join(readErr, root.Close())
 	if err != nil || string(raw) != want {
 		t.Fatalf("%s: got %q, want %q, err=%v", path, raw, want, err)
 	}

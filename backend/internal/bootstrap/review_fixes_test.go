@@ -60,6 +60,9 @@ func Test_Application_New_keeps_readiness_inactive_before_Start(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造应用: %v", err)
 	}
+	if health == nil {
+		t.Fatal("REST 未收到健康检查依赖")
+	}
 	ready, readyErr := health.Ready(context.Background())
 
 	// Then

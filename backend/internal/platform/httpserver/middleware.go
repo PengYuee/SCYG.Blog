@@ -16,6 +16,8 @@ import (
 )
 
 const (
+	accessMessage = observability.AccessMessage
+
 	methodKey    = "method"
 	pathKey      = "path"
 	statusKey    = "status_code"
@@ -112,7 +114,7 @@ func accessLog(logger *slog.Logger) gin.HandlerFunc {
 			slog.String(methodKey, ctx.Request.Method), slog.String(pathKey, logPath(ctx.Request.URL.Path)),
 			slog.Int(statusKey, status), slog.Float64(durationKey, float64(elapsed)/float64(time.Millisecond)),
 			slog.String(clientIPKey, ctx.ClientIP()), slog.String(userAgentKey, agent))
-		logger.LogAttrs(ctx.Request.Context(), level, observability.AccessMessage, attrs...)
+		logger.LogAttrs(ctx.Request.Context(), level, accessMessage, attrs...)
 	}
 }
 
