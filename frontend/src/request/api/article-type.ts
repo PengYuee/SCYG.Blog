@@ -60,12 +60,12 @@ export function createArticleTypeApi(client: HttpTransport, serverUrl: string): 
       if (request.changes.image !== undefined) changes.image = request.changes.image
       if (request.changes.menu !== undefined) changes.menu = request.changes.menu
       const path: PatchManageArticleTypeData["path"] = { articleTypeId: request.id }
-      const headers: PatchManageArticleTypeData["headers"] = { "If-Match": `"${request.version}"` }
+      const headers: Pick<PatchManageArticleTypeData["headers"], "If-Match"> = { "If-Match": `"${request.version}"` }
       return mapArticleType(parseBoundary(zArticleType, (await client.patch(`${ARTICLE_TYPE_ROUTE}/${path.articleTypeId}`, changes, { headers, authPolicy: "author" })).data, "article type update"), serverUrl)
     },
     async delete(target: ArticleTypeDeleteTarget): Promise<void> {
       const path: DeleteManageArticleTypeData["path"] = { articleTypeId: target.id }
-      const headers: DeleteManageArticleTypeData["headers"] = { "If-Match": `"${target.version}"` }
+      const headers: Pick<DeleteManageArticleTypeData["headers"], "If-Match"> = { "If-Match": `"${target.version}"` }
       await client.delete(`${ARTICLE_TYPE_ROUTE}/${path.articleTypeId}`, { headers, authPolicy: "author" })
     },
   }

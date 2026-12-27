@@ -6,7 +6,7 @@
 
 后端是独立部署的 modular monolith，提供 REST over HTTP，包含 content 与 identity 模块，数据归后端拥有并存放 PostgreSQL，文章图片使用本地文件系统。启用 Agent 集成时，Blog 通过 AgentControl gRPC 调用 Agent，并在同一内部 listener 提供 BlogContent 和 ArticleIndexSourceService gRPC。
 
-当前已提供用户登录、短期 Bearer JWT、请求上下文授权、Blog↔Agent 双向接入与可选 Redis Streams 文章索引通知；不包含 WebSocket、Outbox、对象存储、Kubernetes 或 OTLP exporter。业务规则由[模块文档](../../../modules/README.md)维护；本文描述服务结构，不代表任意环境已完成验收。旧绑定决策见历史文档 [go-backend-architecture.md](go-backend-architecture.md)，现行扩展规则见 [module-extension.md](../guides/module-extension.md)。
+当前已提供 [IAM 登录与本站会话](../../../modules/authentication.md)、请求上下文授权、独立匿名搜索、Blog↔Agent 双向接入与可选 Redis Streams 文章索引通知；不包含 WebSocket、Outbox、对象存储、Kubernetes 或 OTLP exporter。业务规则由[模块文档](../../../modules/README.md)维护；本文描述服务结构，不代表任意环境已完成验收。旧绑定决策见历史文档 [go-backend-architecture.md](go-backend-architecture.md)，现行扩展规则见 [module-extension.md](../guides/module-extension.md)。
 
 ## 目录边界与新增功能落点
 
@@ -26,7 +26,7 @@ backend/
 │   ├── image/                        # 图片、Blob、引用与清理 feature
 │   ├── operation/                    # 全局文章操作成功幂等账本
 │   └── application/                  # 跨 feature 事务动作
-├── internal/modules/identity/        # 用户、登录与JWT签发验证
+├── internal/modules/identity/        # 本地用户关联、IAM 登录、会话与展示资料
 ├── internal/transport/rest/content/  # REST 窄接口、DTO、HTTP 映射
 ├── internal/transport/rest/agent_*.go # Agent HTTP/SSE 薄代理
 ├── internal/transport/grpc/blogcontent/ # 八个 BlogContent RPC、两个索引 RPC 与标准 health
@@ -51,8 +51,8 @@ backend/
 | OpenAPI 契约 | `api/openapi.yaml` | REST 对外 API 的源契约 |
 | 生成的 OpenAPI bindings | `internal/generated/openapi/` | 仅由生成流程产出，不手工编辑 |
 | 共享 Proto / Go 生成物 | 根 `contracts/proto/scyg/` / `internal/generated/proto/` | Blog↔Agent 源合同 / 仅由 `task proto:generate` 产出 |
-| Agent HTTP/SSE 与 gRPC | `internal/transport/rest/agent_*.go`、`internal/transport/grpc/blogcontent/`、`internal/adapters/agent/` | JWT 薄代理、管理业务适配、出站连接 |
-| 全局文章写入幂等 | `internal/modules/content/operation/`、`internal/modules/content/application/article_operations.go` | 成功账本 / 同事务业务写入与仲裁 |
+| Agent HTTP/SSE 与 gRPC | `internal/transport/rest/agent_*.go`、`internal/transport/grpc/blogcontent/`、`internal/adapters/agent/` | 作者会话与匿名凭证分流、受托读取、出站连接 |
+| 全局文章写入幂等 | `internal/modules/content/operation/`、`internal/modules/content/application/article_operations.go` | 保留账本实现，当前服务不装配 |
 | bootstrap 依赖接线 | `internal/bootstrap/` | feature/application、路由、worker 与生命周期资源的构造和清理 |
 | 测试 | 相邻受测包或既有后端测试包 | 领域、持久化、transport、架构和用户可观察行为验证 |
 
@@ -64,15 +64,15 @@ backend/
 ## 可执行入口
 
 - `cmd/api` 是 API 进程入口。它解析 `-config <YAML路径>` 或 `-config=<YAML路径>`，缺省为 `config.local.yaml`，建立 `SIGINT`/`SIGTERM` 信号上下文，然后创建并运行 `bootstrap.App`。见 [`cmd/api/main.go`](../../../../backend/cmd/api/main.go) 与 [`cmd/api/config_args.go`](../../../../backend/cmd/api/config_args.go)。
-- `cmd/migrate` 是独立的数据库结构管理入口。它只从 YAML 读取 `database.dsn`，支持 `up`、`down`、`version` 和 `force VERSION`，不使用运行时环境覆盖。见 [`cmd/migrate/main.go`](../../../../backend/cmd/migrate/main.go)。
+- `cmd/migrate` 是独立的数据库结构管理入口。指定 YAML 路径时读取文件，`-config=` 时从环境读取已有数据库的连接。支持 `up`、`down`、`version` 和 `force VERSION`，其中 `down` 回退全部迁移。见 [`cmd/migrate/main.go`](../../../../backend/cmd/migrate/main.go)。
 - `cmd/healthcheck` 是容器健康探测入口，依次请求 `/live` 和 `/ready`。见 [`cmd/healthcheck/main.go`](../../../../backend/cmd/healthcheck/main.go)。
 - `cmd/article-index-replay` 是文章索引差异补发入口，要求显式 `-config` 路径；复用运行时配置、迁移版本检查和后台补发逻辑。使用方式见 [真实文章索引同步](../../agent/development.md#真实文章索引同步)。
 
 ## 组合、启动与关闭
 
-[组合根](../../../../backend/internal/bootstrap/construct.go)装配配置、日志、数据库、迁移检查、用户仓储、登录和 Token 服务、内容 features、图片事务、清理 worker、REST 与 HTTP。启用 Agent 后同时装配 AgentControl、BlogContent、operation 账本、独立匿名凭证验证和有界 Redis 公共控制连接，逆序关闭资源；Agent 连接非阻塞，Redis 初始连接须成功。开发身份只在显式开发配置时启用，没有动态依赖注入容器。
+[组合根](../../../../backend/internal/bootstrap/construct.go)装配配置、日志、数据库、迁移检查、用户仓储、IAM 登录和会话、内容 features、图片事务、清理 worker、REST 与 HTTP。启用 Agent 后同时装配 AgentControl、BlogContent、独立匿名凭证验证和有界 Redis 公共控制连接，逆序关闭资源；Agent 连接非阻塞，Redis 初始连接须成功。
 
-构造阶段要求迁移版本匹配 [CurrentVersion](../../../../backend/migrations/runner.go) 且非 dirty；当前为第 6 版，包含文章操作账本与 `articles.indexed_version` 索引进度。失败时不进入运行态，运行时不自动迁移或 AutoMigrate。数据库构造时 ping，图片存储根解析为绝对路径并创建；AgentControl 连接非阻塞，不要求 Agent 在线。
+构造阶段要求迁移版本匹配 [CurrentVersion](../../../../backend/migrations/runner.go) 且非 dirty；[第 7 版](../../../../backend/migrations/000007_iam_users.up.sql)要求空库并建立 IAM 身份关联和文章署名。失败时不进入运行态，运行时不自动迁移或 AutoMigrate。数据库构造时 ping，图片存储根解析为绝对路径并创建；AgentControl 连接非阻塞，不要求 Agent 在线。
 
 启用 `article_index.enabled` 后，组合根额外构造 Redis 通知发布器与差异补发 worker。文章业务事务提交后才尝试投递通知，投递失败不回滚业务，由启动时和每日 UTC 调度补发；关闭时先取消补发并等待 worker 退出，再释放 Redis 和数据库。Agent 从内部 ArticleIndexSourceService 回源并确认实际处理版本；服务端单调更新索引进度，不修改业务版本或编辑时间。同步协议和运维步骤集中见 [真实文章索引同步](../../agent/development.md#真实文章索引同步)。
 
@@ -88,15 +88,13 @@ flowchart TB
     Bootstrap --> Taxonomy[content/taxonomy]
     Bootstrap --> Image[content/image]
     Bootstrap --> Workflow[content/application/ArticleImages]
-    Bootstrap --> Identity[identity 用户与JWT]
+    Bootstrap --> Identity[identity 用户与 IAM 会话]
     Bootstrap --> REST[REST 路由]
     Bootstrap --> AgentControl[可选 AgentControl client]
     Bootstrap --> BlogContent[可选 BlogContent gRPC]
-    Bootstrap --> Operations[content/application/ArticleOperations]
-    Operations --> Ledger[content/operation]
-    Operations --> Workflow
-    Ledger --> Database
-    BlogContent --> Operations
+    BlogContent --> Article
+    BlogContent --> Taxonomy
+    BlogContent --> Identity
     REST --> AgentControl
     REST --> HTTP[net/http + Gin]
     Article --> Database
@@ -113,9 +111,9 @@ flowchart TB
 
 运行时配置由 `internal/platform/config` 负责，来源优先级为：内置默认值 < YAML 文件 < `SCYG_` 环境变量。配置加载后会移除 `qa` 段，QA 管理 DSN 不进入 API 运行配置。具体加载和字段映射见 [`internal/platform/config/load.go`](../../../../backend/internal/platform/config/load.go)。不要在本文或其他提交文档中展开本机 `config.local.yaml` 的内容。
 
-API 入口负责选择配置文件路径，bootstrap 负责把已验证配置传给数据库、HTTP 和图片存储构造器。`cmd/migrate` 是有意分离的纯 YAML 入口，支持数据库初始化所需的迁移命令，但它不改变 API 运行时配置责任。
+API 入口负责选择配置文件路径，bootstrap 负责把已验证配置传给数据库、HTTP 和图片存储构造器。独立迁移命令的配置方式见[可执行入口](#可执行入口)。
 
-`agent.enabled` 默认 `false`，此时 Agent HTTP/SSE 整组不注册并返回 404，不构造 Agent client 或 BlogContent listener。默认 `agent.target=127.0.0.1:9090`、`agent.blog_content_listen=127.0.0.1:50051`；`unary_timeout`、`sse_idle_timeout` 与 `grpc_shutdown_timeout` 分别限制一元调用/订阅建立、SSE 空闲和帧写入、gRPC 排空。字段以 [`config.example.yaml`](../../../../backend/config.example.yaml) 和 [`config/agent.go`](../../../../backend/internal/platform/config/agent.go) 为准。
+`agent.enabled` 默认 `false`，此时 Agent HTTP/SSE 保留约定路由并返回 404 Problem，不构造 Agent client 或 BlogContent listener。已知请求体超限时仍优先返回 413 Problem。默认 `agent.target=127.0.0.1:9090`、`agent.blog_content_listen=127.0.0.1:50051`；`unary_timeout`、`sse_idle_timeout` 与 `grpc_shutdown_timeout` 分别限制一元调用/订阅建立、SSE 空闲和帧写入、gRPC 排空。字段以 [`config.example.yaml`](../../../../backend/config.example.yaml) 和 [`config/agent.go`](../../../../backend/internal/platform/config/agent.go) 为准。
 
 public_search 的 Redis 地址、环境前缀、凭证期限、输入限制、GCRA 频率和 SSE 租约统一见 [配置模板](../../../../backend/config.example.yaml)，支持对应 SCYG_PUBLIC_SEARCH_* 环境变量。多个 Blog 副本共享配置/前缀；ClientIP 沿 TrustedProxies 后规范化，不信任任意代理头，IP 不是匿名身份。公共接纳、日额度及执行预算归 Agent，见 [公共搜索控制](../../agent/public-search.md)。
 
@@ -131,7 +129,7 @@ public_search 的 Redis 地址、环境前缀、凭证期限、输入限制、GC
 
 Agent HTTP/SSE 的 handler、认证策略与出站 adapter 在本服务内装配；Blog 不另建 Run、事件或结果存储。业务入口与恢复语义分别见 [AI 任务与作者辅助](../../../modules/ai-assistance.md)和[公共 AI 搜索](../../../modules/public-ai-search.md)，浏览器身份边界见[登录与会话](../../../modules/authentication.md)。SSE 的完整 frame、opaque cursor 与就绪信号仍按[流式合同](../../agent/streaming.md)执行。
 
-内部 listener 通过窄接口复用文章、taxonomy 和 operation/application；BlogContent 保留八个业务 RPC，独立 ArticleIndexSourceService 提供索引快照与完成确认两个 RPC。内部业务身份适配及可信 scope 与浏览器认证分开，不使用 service JWT，Proto 由根 contracts 生成。操作幂等与当前读取结果的业务规则归文章模块，生产工具目录是否开放写能力归 AI 模块，不因存在写 RPC 而自动开放模型权限。
+内部 listener 通过窄接口查询文章、分类标签和本地用户关联。BlogContent 保留八个业务 RPC，其中四个写入口直接拒绝；独立 ArticleIndexSourceService 提供索引快照与完成确认两个 RPC。内部业务身份适配及可信 scope 与浏览器认证分开，不使用 service JWT，Proto 由根 contracts 生成。
 
 ## `content` 模块边界
 
@@ -143,7 +141,7 @@ content 与 identity 是并列模块。content 根只保留共享 security.go �
 - `content/taxonomy` 负责 ArticleType、Tag 的规则、查询和 Persistence Record；为删除判定执行局部只读查询，但不导入 article Record 或 package。
 - `content/image` 负责图片元数据、引用关系、Persistence Record、Blob、Policy、上传/读取/取消和清理，不导入 article 或 `content/application`。
 - `content/application` 负责跨 feature 协作与事务，不写 SQL、不访问持久化 Record 或 Repository。创建和修改正文时，`ArticleImages` 在事务外检查文件，在事务内同步引用。发布和归档直接调用文章服务。
-- `content/operation` 拥有文章操作成功账本，`ArticleOperations` 协调同一 PostgreSQL 事务的键仲裁与具名业务动作；Blob 预备读取保持在持锁事务之外，过期账本清理由已有 worker 承载。幂等窗口、成功重放及失败结果见[文章管理](../../../modules/articles.md)，不在架构页维护第二套规则。
+- `content/operation` 保留文章操作成功账本，`ArticleOperations` 协调同一 PostgreSQL 事务的键仲裁与具名业务动作。当前图片清理不再执行账本清理。使用边界见[文章管理](../../../modules/articles.md)。
 - `internal/transport/rest/content` 负责 OpenAPI DTO、HTTP 状态、headers、multipart 和错误响应，依赖消费方窄接口，不把传输类型带入 feature/application。
 
 跨顶层业务模块协作时，只能调用对方公共 API 或消费方定义的窄接口；模块目录和扩展规则见 [`../guides/module-extension.md`](../guides/module-extension.md)。
@@ -159,9 +157,10 @@ PostgreSQL 连接由 [database.go](../../../../backend/internal/platform/databas
 1. [`000001_initial.up.sql`](../../../../backend/migrations/000001_initial.up.sql) 建立初始内容表结构。
 2. [`000002_article_images.up.sql`](../../../../backend/migrations/000002_article_images.up.sql) 增加 `article_images` 元数据表和 `article_image_references` 引用表，并约束 `pending`、`committed`、`orphaned` 状态及图片元数据。
 3. [`000003_article_image_cleanup_claims.up.sql`](../../../../backend/migrations/000003_article_image_cleanup_claims.up.sql) 为清理 worker 增加短期 claim token 和过期时间，使多实例清理可安全分工并在失败后重试。
-4. [000004_users.up.sql](../../../../backend/migrations/000004_users.up.sql) 建立 users 与默认活动用户 admin，只保存 bcrypt 密码哈希。
+4. [000004_users.up.sql](../../../../backend/migrations/000004_users.up.sql) 建立初始用户表，不插入默认账号。
 5. [`000005_article_operations.up.sql`](../../../../backend/migrations/000005_article_operations.up.sql) 建立全局 UUID operation_id 成功账本及成功/过期时间约束。
 6. [`000006_article_index.up.sql`](../../../../backend/migrations/000006_article_index.up.sql) 增加 `articles.indexed_version`，约束其处于 0 与当前业务版本之间；差异补发包含软删除文章，确认进度保持单调。
+7. [`000007_iam_users.up.sql`](../../../../backend/migrations/000007_iam_users.up.sql) 在空库中移除本地凭据，建立 IAM 身份唯一索引与文章作者外键。
 
 文章图片的存储目录由配置给出，启动时解析为绝对路径，再交由 `blobstorage.Filesystem` 管理固定根内的文件。图片 service、文章 application 与 cleanup worker 分别承载上传/媒体、引用事务和后台回收；Blob I/O 不跨数据库事务，清理使用短事务 claim 与事务外文件操作。
 

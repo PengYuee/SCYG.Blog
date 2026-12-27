@@ -1,0 +1,20 @@
+# 后端镜像门禁专用，不改变独立部署使用外部 Redis 的约定。
+services:
+  migrate:
+    build: !reset null
+    image: scyg-blog-backend:ci
+    pull_policy: never
+  redis:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+  api:
+    build: !reset null
+    image: scyg-blog-backend:ci
+    pull_policy: never
+    depends_on:
+      redis:
+        condition: service_healthy

@@ -86,7 +86,7 @@ func integrationRouter(t *testing.T, db *database.Database, store *blobstorage.F
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler, err := restcontent.NewHandler(articleQueries, articleCommands, articleService, taxonomyService, imageService, policy)
+	handler, err := restcontent.NewHandler(articleQueries, articleCommands, articleService, taxonomyService, imageService, policy, articleProfiles())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func uploadIntegrationImage(t *testing.T, router http.Handler) map[string]any {
 
 func Test_ArticleImageLifecycle_real_HTTP_Postgres_and_filesystem(t *testing.T) {
 	db, store, root := integrationFixture(t)
-	owner := "abcdef0123456789abcdef0123456789"
+	const owner = testAuthorID
 	router := integrationRouter(t, db, store, owner)
 	first := uploadIntegrationImage(t, router)
 	firstID := first["id"].(string)
@@ -172,9 +172,10 @@ func Test_ArticleImageLifecycle_real_HTTP_Postgres_and_filesystem(t *testing.T) 
 	if err := db.GORM().Table("article_images").Where("id = ? AND status = 'pending'", firstID).Count(&pendingCount).Error; err != nil || pendingCount != 1 {
 		t.Fatalf("pending=%d err=%v", pendingCount, err)
 	}
-	cross := integrationRouter(t, db, store, "11111111111111111111111111111111")
+	const other = "11111111111111111111111111111111"
+	cross := integrationRouter(t, db, store, other)
 	crossDelete := httptest.NewRecorder()
-	cross.ServeHTTP(crossDelete, httptest.NewRequest(http.MethodDelete, "/api/v1/article-images/"+firstID, nil))
+	cross.ServeHTTP(crossDelete, deleteImageRequest(firstID, other))
 	if crossDelete.Code != http.StatusNotFound {
 		t.Fatalf("cross delete=%d", crossDelete.Code)
 	}
@@ -184,7 +185,7 @@ func Test_ArticleImageLifecycle_real_HTTP_Postgres_and_filesystem(t *testing.T) 
 		t.Fatalf("pending get=%d headers=%v", pendingGet.Code, pendingGet.Header())
 	}
 	ownerDelete := httptest.NewRecorder()
-	router.ServeHTTP(ownerDelete, httptest.NewRequest(http.MethodDelete, "/api/v1/article-images/"+firstID, nil))
+	router.ServeHTTP(ownerDelete, deleteImageRequest(firstID, owner))
 	if ownerDelete.Code != http.StatusNoContent {
 		t.Fatalf("owner delete=%d body=%s", ownerDelete.Code, ownerDelete.Body.String())
 	}
@@ -214,7 +215,7 @@ func Test_ArticleImageLifecycle_real_HTTP_Postgres_and_filesystem(t *testing.T) 
 		t.Fatalf("cached=%d etag=%q body=%q", cached.Code, cached.Header().Get("ETag"), cached.Body.String())
 	}
 	committedDelete := httptest.NewRecorder()
-	router.ServeHTTP(committedDelete, httptest.NewRequest(http.MethodDelete, "/api/v1/article-images/"+secondID, nil))
+	router.ServeHTTP(committedDelete, deleteImageRequest(secondID, owner))
 	if committedDelete.Code != http.StatusConflict {
 		t.Fatalf("committed delete=%d body=%s", committedDelete.Code, committedDelete.Body.String())
 	}

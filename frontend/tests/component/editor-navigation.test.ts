@@ -100,16 +100,15 @@ it("直接打开已归档文章只显示正文和摘要，不允许更新", asyn
     routes: [{ path: "/author/articles/:id/edit", component: ArticleEditorView }],
   })
   await router.push("/author/articles/42/edit")
-  const wrapper = mount(ArticleEditorView, { props: { runtime }, global: { plugins: [router, createPinia()] } })
+  const wrapper = mount(ArticleEditorView, { attachTo: document.body, props: { runtime }, global: { plugins: [router, createPinia()] } })
   try {
     await flushPromises()
     expect(wrapper.text()).toContain("已归档")
     expect(tags).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain(article.digest)
     expect(wrapper.find('[data-testid="article-title"]').exists()).toBe(false)
-    const save = wrapper.get('[data-testid="save-article"]')
-    expect(save.attributes("disabled")).toBeDefined()
-    await save.trigger("click")
+    expect(wrapper.get('textarea[aria-label="只读正文"][readonly]').element).toHaveProperty("value", article.markdown)
+    expect(wrapper.find('[data-testid="save-article"]').exists()).toBe(false)
     expect(update).not.toHaveBeenCalled()
   } finally {
     wrapper.unmount()

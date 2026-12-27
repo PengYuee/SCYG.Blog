@@ -1,23 +1,17 @@
-﻿import type { NavigationGuard } from "vue-router"
-import type { AuthSessionController } from "@/services/auth-session"
+import type { NavigationGuard, RouteLocationNormalized } from "vue-router"
+import { currentAccess } from "@/services/author-access"
+import { useAuthSession } from "@/services/auth-session"
+import type { AuthState } from "@/stores/auth"
 
-const DEFAULT_AUTHENTICATED_TARGET = "/author/articles/new"
-
-/** 只接受当前站点内的绝对路径，拒绝协议相对跳转。 */
-export function resolveAuthRedirect(value: unknown): string {
-  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") ? value : DEFAULT_AUTHENTICATED_TARGET
+/** 未确认身份时只显示作者布局中的恢复或登录提示，不挂载业务页面。 */
+export function authorRedirect(to: RouteLocationNormalized, state: AuthState) {
+  if (!to.meta.authorOnly || state.kind !== "authenticated") return undefined
+  const access = currentAccess(state)
+  if (to.name === "author") return { name: access.entry ?? "home", replace: true }
+  return to.meta.access && access[to.meta.access] ? undefined : { name: "home", replace: true }
 }
 
-/** 创建同时保护作者路由并阻止已登录用户停留在登录页的导航守卫。 */
-export function createAuthNavigationGuard(session: Pick<AuthSessionController, "currentState">): NavigationGuard {
-  return (to) => {
-    const authenticated = session.currentState().kind === "authenticated"
-    if (to.matched.some((record) => record.meta["requiresAuth"] === true) && !authenticated) {
-      return { name: "login", query: { redirect: to.fullPath } }
-    }
-    if (to.matched.some((record) => record.meta["guestOnly"] === true) && authenticated) {
-      return resolveAuthRedirect(to.query["redirect"])
-    }
-    return true
-  }
+export const authNavigationGuard: NavigationGuard = (to) => {
+  if (!to.meta.authorOnly) return true
+  return authorRedirect(to, useAuthSession().currentState()) ?? true
 }

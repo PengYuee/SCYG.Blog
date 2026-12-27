@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content"
 	identityauth "github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/auth"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/user"
 )
@@ -19,9 +18,11 @@ func TestContextCurrentAuthor_readsPrincipalSubject(t *testing.T) {
 	}
 }
 
-func TestContextAuthorizer_requiresPrincipal(t *testing.T) {
-	if err := (ContextAuthorizer{}).Authorize(context.Background(), "content.article.create", content.Resource{Kind: "article"}); err == nil {
-		t.Fatal("unauthenticated request was authorized")
+func TestContextCurrentAuthor_requiresFormalPrincipal(t *testing.T) {
+	for _, ctx := range []context.Context{t.Context(), WithAnonymousSubject(t.Context(), "anonymous:ec137eae-d572-4660-8f2c-9dc977b1f659")} {
+		if _, err := (ContextCurrentAuthor{}).CurrentAuthor(ctx); err == nil {
+			t.Fatal("未登录或匿名搜索不能提供文章作者")
+		}
 	}
 }
 

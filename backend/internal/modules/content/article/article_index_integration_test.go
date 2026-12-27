@@ -21,7 +21,7 @@ func (notify indexTestNotifier) ArticleCommitted(ctx context.Context, id int64, 
 func TestArticleIndexPostgresConfirmMonotonicPreservesBusinessFields(t *testing.T) {
 	fixture := openArticleIntegrationFixture(t)
 	ctx := context.Background()
-	created, err := fixture.service.Create(ctx, Create{Status: ArticleCreationStatusDraft, ArticleTypeID: fixture.typeID, Title: "Index", Slug: "index", Digest: "digest", Content: "body", TagIDs: []int64{fixture.tagID}})
+	created, err := fixture.service.Create(ctx, Create{Status: ArticleCreationStatusDraft, ArticleTypeID: fixture.typeID, Title: "Index", Slug: "index", Digest: "digest", Content: "body", TagIDs: []int64{fixture.tagID}}, fixture.author)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestArticleIndexPostgresKeysetIncludesDeletedAndFixedUpperID(t *testing.T) 
 	ctx := context.Background()
 	create := func(title string) Result {
 		t.Helper()
-		out, err := fixture.service.Create(ctx, Create{Status: ArticleCreationStatusDraft, ArticleTypeID: fixture.typeID, Title: title, Slug: title, Digest: "digest", Content: "body"})
+		out, err := fixture.service.Create(ctx, Create{Status: ArticleCreationStatusDraft, ArticleTypeID: fixture.typeID, Title: title, Slug: title, Digest: "digest", Content: "body"}, fixture.author)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -128,7 +128,7 @@ func TestArticleIndexPostgresStandaloneNotifiesOnlyCommittedVersions(t *testing.
 		notifications = append(notifications, IndexNotification{ArticleID: id, Version: version})
 	}))
 	input := Create{Status: ArticleCreationStatusDraft, ArticleTypeID: fixture.typeID, Title: "notify", Slug: "notify", Digest: "digest", Content: "body"}
-	first, err := service.Create(ctx, input)
+	first, err := service.Create(ctx, input, fixture.author)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestArticleIndexPostgresStandaloneNotifiesOnlyCommittedVersions(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	deletable, err := service.Create(ctx, Create{Status: ArticleCreationStatusDraft, ArticleTypeID: fixture.typeID, Title: "deletion", Slug: "deletion", Digest: "digest", Content: "body"})
+	deletable, err := service.Create(ctx, Create{Status: ArticleCreationStatusDraft, ArticleTypeID: fixture.typeID, Title: "deletion", Slug: "deletion", Digest: "digest", Content: "body"}, fixture.author)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestArticleIndexPostgresStandaloneNotifiesOnlyCommittedVersions(t *testing.
 	rollback := errors.New("rollback")
 	err = fixture.db.GORM().Transaction(func(tx *gorm.DB) error {
 		input.Slug = "rolled-back"
-		if _, err := service.CreateInTx(ctx, tx, input); err != nil {
+		if _, err := service.CreateInTx(ctx, tx, input, fixture.author); err != nil {
 			return err
 		}
 		return rollback

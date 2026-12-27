@@ -29,8 +29,9 @@
 | 入口 | 收录条件与内容 | 面向的流程 |
 | --- | --- | --- |
 | `/api/v1/article-types`、`/api/v1/tags` 及详情 | 字典项未删除，且至少有一篇已发布、未删除文章引用；返回公开文章数，分类还返回可空配图 | 访客筛选已公开文章 |
-| `/api/v1/manage/article-types`、`/api/v1/manage/tags` 及详情 | 所有未删除字典项，包括从未使用、仅供草稿使用的项目；返回版本等管理信息，分类另有 `menu` | 作者创建、选择、修改、删除 |
-| BlogContent `ListArticleTypes`／`ListTags` | 活动作者账号及管理授权后的管理字典 | 内部作者能力；不是匿名公共工具 |
+| `/api/v1/manage/options/article-types`、`/api/v1/manage/options/tags` | 所有未删除字典项，只返回 ID 和名称 | 有文章创建或编辑权限的人选择分类和标签 |
+| `/api/v1/manage/article-types`、`/api/v1/manage/tags` 及详情 | 所有未删除字典项，包括从未使用、仅供草稿使用的项目；返回版本等管理信息，分类另有 `menu` | 持有 `taxonomy.manage` 的用户维护字典 |
+| BlogContent `ListArticleTypes`／`ListTags` | 仍要求字典管理权限；受托文章读取身份不具备该权限 | 不能凭内部用户 ID 访问管理字典 |
 
 公开 `articleCount` 只统计 `status = published` 且未删除的文章。只有草稿、只有归档文章、只有已删除文章或完全未使用的分类／标签，不以 `articleCount: 0` 暴露在公开列表中；公开详情也返回 `404`。归档或软删除最后一篇公开文章可以使对应筛选项消失，但不删除字典本身。
 
@@ -40,7 +41,7 @@
 
 公开统计见 [public_query_repository.go](../../backend/internal/modules/content/taxonomy/public_query_repository.go)，它与文章列表、详情共用[公开文章条件](../../backend/internal/modules/content/internal/articlevisibility/public_article_predicate.go)。管理查询和内部授权入口分别见[分类查询](../../backend/internal/modules/content/taxonomy/article_type_query_service.go)、[标签查询](../../backend/internal/modules/content/taxonomy/tag_query_service.go)。HTTP 公开／管理分流见 [article_type_handler.go](../../backend/internal/transport/rest/content/article_type_handler.go)、[tag_handler.go](../../backend/internal/transport/rest/content/tag_handler.go)。
 
-默认 HTTP 管理接口要求作者认证；当前真正装配的 `ContextAuthorizer` 只验证上下文中有 Principal，不检查角色、action、resource 或文章 owner。因此这些字典没有按作者分区，不能从“作者工作区”推导私有分类权限。通用身份边界见[作者登录与会话](authentication.md)。
+字典全站共享，不按作者分区。文章保存会校验所选分类和标签是否有效，不要求字典维护权限。通用身份边界见[登录与会话](authentication.md)。
 
 ## 名称、menu 与图片的含义
 
@@ -98,7 +99,7 @@ HTTP 修改和删除都要求强 `If-Match`，例如 `"2"`。缺失返回 `428`�
 | `412`／`428` | 取得当前版本，重新确认后再修改／删除，不能静默替换版本并重放破坏操作 |
 | 网络失败或 `500` | 先读回确认当前资源；字典 HTTP 写入没有成功重放 key，不能把客户端失败等同于没执行 |
 
-编辑器和字典页共用[管理字典读取逻辑](../../frontend/src/composables/author-dictionary.ts)。相同 ID 只显示一次，保留较新版本。修改或删除遇到版本冲突时，先刷新列表；若未找到目标或版本不够新，再按 ID 查询详情。仅凭分页列表中缺少某一行，不能认定该项已删除。
+没有字典管理权时，编辑器只加载[选择项](../../frontend/src/request/api/editor-options.ts)，不显示维护操作。有管理权时，编辑器和字典页共用[管理字典读取逻辑](../../frontend/src/composables/author-dictionary.ts)。相同 ID 只显示一次，保留较新版本。修改或删除遇到版本冲突时，先刷新列表；若未找到目标或版本不够新，再按 ID 查询详情。仅凭分页列表中缺少某一行，不能认定该项已删除。
 
 改名冲突后显示最新名称，请核对后再修改。删除冲突后必须从刷新后的条目重新发起删除，编辑器中直接删除标签也需要重新点击。若写入结果不明，先核对最新字典，再决定是否重新操作。服务端的版本和引用限制见 [HTTP 错误映射](../../backend/internal/transport/rest/content/problem.go)。
 

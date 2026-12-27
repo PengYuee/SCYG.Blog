@@ -1,5 +1,8 @@
+import type { ArticleAuthor, ArticleStatus } from "@/request/generated"
+
 /** 文章状态。 */
-export type ArticleStatus = 1 | 2 | 3
+export type { ArticleStatus }
+export const articleStatusLabels: Record<ArticleStatus, string> = { 1: "草稿", 2: "已发布", 3: "已归档" }
 
 /** 文章所属类型公开摘要。 */
 export type PublicArticleTypeSummary = {
@@ -10,6 +13,7 @@ export type PublicArticleTypeSummary = {
 
 /** 只读文章领域模型。 */
 export type ArticleDetail = {
+  readonly author: ArticleAuthor
   /** 文章标识。 */ readonly id: number
   /** 标题。 */ readonly title: string
   /** URL slug。 */ readonly slug: string

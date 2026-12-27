@@ -17,6 +17,7 @@ const scrollRestoration = { install: vi.fn(), arm: vi.fn(() => false), cancel: v
 /** 创建文章 101 的完整领域 fixture。 */
 const articleFixture = (markdown = "## 安全目录\n\n```ts\nconst title = 'safe'\n```"): ArticleDetail => ({
   id: 101,
+  author: { nickname: "远山", avatarUrl: "https://iam.test/yuan-shan.png" },
   title: "Vue 安全渲染实践",
   slug: "vue-secure-rendering",
   digest: "在共享边界内安全呈现 Markdown。",
@@ -24,7 +25,7 @@ const articleFixture = (markdown = "## 安全目录\n\n```ts\nconst title = 'saf
   articleTypeId: 7,
   articleType: { id: 7, name: "前端", imageUrl: null },
   tagIds: [3, 5],
-  status: 1,
+  status: 2,
   support: 12,
   comment: 4,
   visited: 208,
@@ -67,6 +68,7 @@ const MdPreviewStub = defineComponent({
     modelValue: { type: String, required: true },
     sanitize: { type: Function, required: true },
     mdHeadingId: Function,
+    noImgZoomIn: Boolean,
   },
   setup(props, { emit }) {
     onMounted(() => emit("onGetCatalog", props.modelValue.includes("## 安全目录") ? [{ text: "安全目录", level: 2, line: 0 }] : []))
@@ -132,6 +134,15 @@ describe("T10 article detail", () => {
     // Then: 规范化 title、元数据、分类、标签、代码和目录全部可见。
     expect(wrapper.attributes("data-state")).toBe("ready")
     expect(wrapper.get("h1").text()).toBe("Vue 安全渲染实践")
+    const byline = wrapper.get("article header")
+    expect(byline.text()).toContain("作者：远山")
+    const avatar = byline.get("img")
+    expect(avatar.attributes("src")).toBe("https://iam.test/yuan-shan.png")
+    expect(avatar.attributes("referrerpolicy")).toBe("no-referrer")
+    await avatar.trigger("error")
+    expect(byline.find("img").exists()).toBe(false)
+    expect(byline.text()).toContain("远山")
+    expect(wrapper.getComponent(MdPreviewStub).props("noImgZoomIn")).toBe(false)
     expect(wrapper.text()).toContain("2026年7月11日")
     expect(wrapper.text()).toContain("前端")
     expect(wrapper.text()).toContain("Vue")
@@ -189,13 +200,16 @@ describe("T10 article detail", () => {
       async retry() { return undefined },
     }
 
-    // When: 文章先于 taxonomy 返回。
-    const wrapper = await mountDetail({ detail: async () => articleFixture() }, taxonomy)
+    // When: 文章先于 taxonomy 返回，作者资料也暂不可用。
+    const article = { ...articleFixture(), author: { nickname: "博客用户", avatarUrl: "" } }
+    const wrapper = await mountDetail({ detail: async () => article }, taxonomy)
     await flushPromises()
 
     // Then: 页面不会崩溃，并使用稳定分类回退。
     expect(wrapper.attributes("data-state")).toBe("ready")
     expect(wrapper.text()).toContain("未分类")
+    expect(wrapper.text()).toContain("博客用户")
+    expect(wrapper.get("code").text()).toContain("const title")
     expect(wrapper.find("img").exists()).toBe(false)
   })
 

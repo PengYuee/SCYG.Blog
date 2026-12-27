@@ -64,6 +64,14 @@ func Test_run_up_缺库时创建迁移且重复执行成功(t *testing.T) {
 		if err = run([]string{"-config", configPath, "up"}); err != nil {
 			t.Fatalf("第 %d 次再次迁移失败：%v", iteration+1, err)
 		}
+		var users int
+		if err = pool.QueryRowContext(t.Context(), `SELECT version, dirty, (SELECT count(*) FROM users)
+			FROM schema_migrations`).Scan(&version, &dirty, &users); err != nil {
+			t.Fatal(err)
+		}
+		if version != int(migrations.CurrentVersion) || dirty || users != 0 {
+			t.Fatalf("第 %d 次恢复：version=%d dirty=%t users=%d", iteration+1, version, dirty, users)
+		}
 	}
 	var tableCount, indexCount, pixelCheckCount int
 	if err = pool.QueryRowContext(context.Background(), `SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('article_images','article_image_references')`).Scan(&tableCount); err != nil {

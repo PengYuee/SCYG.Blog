@@ -1,5 +1,5 @@
 import type { AuthState } from "@/stores/auth"
-
+import { currentAccess } from "@/services/author-access"
 import { HttpRequestError } from "@/request/http-error"
 import { ApiParseError } from "@/types/api"
 
@@ -9,7 +9,7 @@ export function outcomeUnknown(error: unknown): boolean {
 }
 
 /** 受保护的写操作领域。 */
-export type MutationDomain = "article" | "taxonomy" | "image"
+export type MutationDomain = "create" | "createPublished" | "edit" | "publish" | "archive" | "delete" | "taxonomy" | "image"
 
 /** 分类与标签写入共享的稳定 mutation 领域。 */
 export const TAXONOMY_MUTATION_DOMAIN = "taxonomy" as const
@@ -34,11 +34,18 @@ export type MutationGuard = {
 
 /** 创建供 article、taxonomy 与 image 适配器共享的认证写入守卫。 */
 export function createMutationGuard(currentState: () => AuthState, onContentWritten?: () => void): MutationGuard {
+  const initial = currentState()
+  const author = initial.kind === "authenticated" ? initial.session.user.id : undefined
   return {
     async execute<Value>(domain: MutationDomain, operation: () => Promise<Value>): Promise<MutationResult<Value>> {
-      if (currentState().kind !== "authenticated") {
+      const state = currentState()
+      if (state.kind !== "authenticated" || state.session.user.id !== author) {
         return { ok: false, error: { code: "MUTATION_BLOCKED", domain, reason: "请先登录后再执行写作操作" } }
       }
+      const access = currentAccess(state)
+      const allowed = domain === "image" ? access.upload
+        : domain === "createPublished" ? access.create && access.publish : access[domain]
+      if (!allowed) return { ok: false, error: { code: "MUTATION_BLOCKED", domain, reason: "当前账号没有该操作权限" } }
       try {
         const value = await operation()
         if (domain !== "image") onContentWritten?.()

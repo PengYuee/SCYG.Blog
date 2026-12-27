@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test"
+import { blogOrigin, httpsServer } from "./tests/e2e/https"
 
 /** 运行时配置契约只使用已构建产物与本机 Microsoft Edge。 */
 export default defineConfig({
@@ -6,8 +7,9 @@ export default defineConfig({
   testMatch: "**/*.spec.ts",
   reporter: "list",
   use: {
-    baseURL: "http://127.0.0.1:4173",
+    baseURL: blogOrigin,
     channel: "msedge",
     viewport: { width: 1440, height: 900 },
   },
+  webServer: httpsServer("preview"),
 })

@@ -17,13 +17,25 @@ import (
 	generated "github.com/PengYuee/SCYG.Blog/backend/internal/generated/openapi"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/article"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/taxonomy"
+	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/database"
 )
+
+func projectionAuthor(t *testing.T, db *database.Database) string {
+	t.Helper()
+	const id = testAuthorID
+	if err := db.GORM().Exec(`INSERT INTO users (id, iam_issuer, iam_user_id, created_at)
+		VALUES (?, 'https://iam.example.test/', '10000000-0000-4000-8000-000000000001', CURRENT_TIMESTAMP)`, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
 
 func TestArticlePostgresKeepsCategorySnapshotAfterMoveAndDelete(t *testing.T) {
 	for _, endpoint := range []string{"read-committed", "/api/v1/articles", "/api/v1/manage/articles", "/api/v1/articles/%d", "/api/v1/manage/articles/%d"} {
 		t.Run(endpoint, func(t *testing.T) {
 			db, store, _ := integrationFixture(t)
-			router := integrationRouter(t, db, store, "abcdef0123456789abcdef0123456789")
+			author := projectionAuthor(t, db)
+			router := integrationRouter(t, db, store, author)
 			var oldType, newType, articleID int64
 			if err := db.GORM().Raw(`INSERT INTO article_types (name, image) VALUES ('Old category', '/old.png') RETURNING id`).Scan(&oldType).Error; err != nil {
 				t.Fatal(err)
@@ -35,7 +47,7 @@ func TestArticlePostgresKeepsCategorySnapshotAfterMoveAndDelete(t *testing.T) {
 			if strings.HasPrefix(endpoint, "/api/v1/manage/") {
 				status = 1
 			}
-			if err := db.GORM().Raw(`INSERT INTO articles (article_type_id, title, slug, digest, content, status) VALUES (?, 'Snapshot', 'snapshot', 'digest', 'body', ?) RETURNING id`, oldType, status).Scan(&articleID).Error; err != nil {
+			if err := db.GORM().Raw(`INSERT INTO articles (author_id, article_type_id, title, slug, digest, content, status) VALUES (?, ?, 'Snapshot', 'snapshot', 'digest', 'body', ?) RETURNING id`, author, oldType, status).Scan(&articleID).Error; err != nil {
 				t.Fatal(err)
 			}
 			// Commit on a different connection after the article SELECT but before
@@ -96,7 +108,7 @@ func TestArticlePostgresKeepsCategorySnapshotAfterMoveAndDelete(t *testing.T) {
 			}
 			read := func() generated.Article {
 				response := httptest.NewRecorder()
-				router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+				router.ServeHTTP(response, contentRequest(http.MethodGet, path, nil))
 				if response.Code != http.StatusOK {
 					t.Fatalf("status/body = %d/%s", response.Code, response.Body.String())
 				}
@@ -116,6 +128,9 @@ func TestArticlePostgresKeepsCategorySnapshotAfterMoveAndDelete(t *testing.T) {
 				return body
 			}
 			old := read()
+			if old.Author != (generated.ArticleAuthor{Nickname: "原作者", AvatarURL: "https://iam.test/avatar/author"}) {
+				t.Fatalf("文章查询未保留原作者署名：%+v", old.Author)
+			}
 			if !fired || moveErr != nil {
 				t.Fatalf("move fired=%v error=%v", fired, moveErr)
 			}
@@ -132,12 +147,13 @@ func TestArticlePostgresKeepsCategorySnapshotAfterMoveAndDelete(t *testing.T) {
 
 func TestArticlePostgresMissingCategoryIsInternalFailure(t *testing.T) {
 	db, store, _ := integrationFixture(t)
-	router := integrationRouter(t, db, store, "abcdef0123456789abcdef0123456789")
+	author := projectionAuthor(t, db)
+	router := integrationRouter(t, db, store, author)
 	var typeID, articleID int64
 	if err := db.GORM().Raw(`INSERT INTO article_types (name) VALUES ('Unavailable category') RETURNING id`).Scan(&typeID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.GORM().Raw(`INSERT INTO articles (article_type_id, title, slug, digest, content, status) VALUES (?, 'Existing article', 'existing-article', 'digest', 'body', 2) RETURNING id`, typeID).Scan(&articleID).Error; err != nil {
+	if err := db.GORM().Raw(`INSERT INTO articles (author_id, article_type_id, title, slug, digest, content, status) VALUES (?, ?, 'Existing article', 'existing-article', 'digest', 'body', 2) RETURNING id`, author, typeID).Scan(&articleID).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.GORM().Exec(`UPDATE article_types SET is_deleted = true, deleted_at = CURRENT_TIMESTAMP WHERE id = ?`, typeID).Error; err != nil {

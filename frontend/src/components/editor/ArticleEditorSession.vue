@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue"
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue"
 import SaveRecovery from "@/components/editor/SaveRecovery.vue"
 import { outcomeUnknown } from "@/services/mutation-guard"
 import type { ArticleDetail } from "@/types/article"
@@ -19,7 +19,7 @@ import { useWriteNavigation } from "@/composables/use-write-navigation"
 import { useUiStore } from "@/stores/ui"
 
 const props = defineProps<{ readonly runtime: AuthorRuntime }>()
-const emit = defineEmits<{ created: [id: number] }>()
+const emit = defineEmits<{ created: [id: number]; newDraft: [] }>()
 const runtime = props.runtime
 const draftStore = useEditorDraft()
 const ui = useUiStore()
@@ -27,6 +27,8 @@ const router = useRouter()
 const param = useRoute().params["id"]
 const articleId = ref(param === undefined ? undefined : parseLegacyArticleId(param))
 const initialization = ref<"loading" | "ready" | "error">("loading")
+const createdWithoutEditor = ref(false)
+const readOnly = computed(() => createdWithoutEditor.value || draftStore.publication?.status === 3)
 function reportCleanupFailure() {
   ui.showToast("error", "图片取消失败", "临时图片将由服务端过期清理")
 }
@@ -46,9 +48,12 @@ const taxonomy = useAuthorTaxonomy(runtime, {
   },
 })
 const { articleTypes, tags, open, pending, locked, selectionLocked } = taxonomy
-const unavailableTagIds = computed(() => draftStore.draft.tagIds.filter(id => !tags.value.some(tag => tag.id === id)))
+const options = computed(() => taxonomy.options.value ?? (!runtime.access.taxonomy
+  ? { articleTypes: articleTypes.value, tags: tags.value } : undefined))
+const unavailableTagIds = computed(() => draftStore.draft.tagIds.filter(id =>
+  !(options.value?.tags ?? tags.value).some(tag => tag.id === id)))
 const missingCategory = computed(() => draftStore.draft.articleTypeId > 0 &&
-  !articleTypes.value.some(category => category.id === draftStore.draft.articleTypeId))
+  !(options.value?.articleTypes ?? articleTypes.value).some(category => category.id === draftStore.draft.articleTypeId))
 let active = true
 const uploading = ref(false)
 const recovery = shallowRef<{
@@ -67,19 +72,22 @@ const unresolvedSelection = computed(() => {
   if (!item || item.type === "create") return false
   return item.kind === "tag" ? draftStore.draft.tagIds.includes(item.target.id) : draftStore.draft.articleTypeId === item.target.id
 })
+watch(() => runtime.access.taxonomy, manageable => {
+  if (!manageable && unresolvedSelection.value) void taxonomy.retryRead()
+})
 const saveLocked = computed(() => draftStore.saving || uploading.value || !!recovery.value ||
   handoff.value || taxonomy.applying.value || unresolvedSelection.value || missingCategory.value ||
-  unavailableTagIds.value.length > 0 || draftStore.publication?.status === 3 || initialization.value !== "ready")
+  unavailableTagIds.value.length > 0 || readOnly.value || initialization.value !== "ready")
 useWriteNavigation(() => draftStore.saving || taxonomy.writing.value || uploading.value, () => { void cleanup() })
 
 function tryBeginRead() {
-  if (!active || pending.value || uploading.value || refreshing.value || taxonomy.dialog.value) return false
+  if (!active || pending.value || uploading.value || refreshing.value || (!options.value && taxonomy.dialog.value)) return false
   refreshing.value = true
   return true
 }
 
 function canUpload() {
-  if (!active || draftStore.publication?.status === 3) return false
+  if (!active || readOnly.value || !runtime.access.upload) return false
   if (!refreshing.value) return true
   ui.showToast("info", "正在核对文章", "请等待读取结束后再上传图片")
   return false
@@ -94,6 +102,11 @@ function acceptReadBack(article: ArticleDetail) {
 
 async function enterEdit(id: number) {
   articleId.value = id
+  // 创建结果不是管理读取授权。缺少读取或编辑权限时停在当前快照，避免再次创建。
+  if (!runtime.access.edit) {
+    createdWithoutEditor.value = true
+    return
+  }
   if (routingBusy.value) {
     retryEdit.value = id
     return
@@ -138,10 +151,11 @@ async function initialize() {
     if (!active) return
     if (article) draftStore.load(article)
     initialization.value = "ready"
-  } catch {
+  } catch (cause) {
     if (!active) return
     initialization.value = "error"
-    ui.showToast("error", "写作台加载失败", "请重试载入草稿与分类")
+    ui.showToast("error", "写作台加载失败", cause instanceof HttpRequestError && cause.status === 403
+      ? "没有读取文章或编辑选项的权限" : "请重试载入草稿与分类")
   }
 }
 
@@ -165,9 +179,9 @@ function reportSaveError(error: unknown) {
   }
 }
 
-async function save() {
+async function save(publish = false) {
   const id = articleId.value
-  if (id === null || saveLocked.value) return
+  if (id === null || saveLocked.value || (publish && id !== undefined)) return
   if (draftStore.draft.articleTypeId <= 0) {
     ui.showToast("warning", "文章尚未保存", "请选择文章分类")
     return
@@ -182,10 +196,10 @@ async function save() {
   const submittedImages = images.snapshot()
   let result
   try {
-    result = await runtime.guard.execute("article", () =>
+    result = await runtime.guard.execute(id !== undefined ? "edit" : publish ? "createPublished" : "create", () =>
       id !== undefined && version !== undefined
         ? runtime.articles.update({ id, version, changes: draftStore.toPatch() })
-        : runtime.articles.create(draftStore.toCreate()),
+        : runtime.articles.create(draftStore.toCreate(publish ? 2 : 1)),
     )
   } catch (error) {
     const conflict = error instanceof HttpRequestError && error.status === 412
@@ -219,23 +233,37 @@ async function save() {
     <header class="flex items-center justify-between">
       <div>
         <p class="text-sm text-text-secondary">受保护的作者工作区</p>
-        <h1 class="font-display text-3xl font-bold">{{ articleId === undefined ? "新建文章" : "编辑文章" }}</h1>
+        <h1 class="font-display text-3xl font-bold">{{ articleId === undefined ? "新建文章" : createdWithoutEditor ? "文章已创建" : readOnly ? "已归档文章" : "编辑文章" }}</h1>
       </div>
+      <div v-if="createdWithoutEditor" class="flex items-center gap-4">
+        <RouterLink v-if="runtime.access.read" :to="`/author/articles/${articleId}`" class="py-3 text-accent hover:underline">查看文章</RouterLink>
+        <button type="button" class="min-h-11 rounded-lg bg-accent-soft px-4 font-semibold text-accent hover:bg-surface-hover" @click="emit('newDraft')">继续新建</button>
+      </div>
+      <div v-else-if="!readOnly" class="flex gap-3">
+      <button v-if="articleId === undefined && runtime.access.publish" type="button"
+        class="min-h-11 rounded-lg bg-accent-soft px-5 font-semibold text-accent hover:bg-surface-hover disabled:opacity-60"
+        :disabled="saveLocked" @click="save(true)">创建并发布</button>
       <button
         type="button" data-testid="save-article"
         class="min-w-28 rounded-lg bg-accent px-5 py-3 font-semibold text-canvas disabled:opacity-60"
         :disabled="saveLocked"
-        :aria-busy="draftStore.saving" @click="save"
-      >{{ draftStore.saving ? "保存中…" : "保存文章" }}</button>
+        :aria-busy="draftStore.saving" @click="save()"
+      >{{ draftStore.saving ? "保存中…" : articleId === undefined ? "保存草稿" : "保存文章" }}</button>
+      </div>
     </header>
-    <TaxonomyDialog v-if="draftStore.publication?.status !== 3" :taxonomy="taxonomy" editor />
+    <TaxonomyDialog v-if="!readOnly && (!options || unresolvedSelection)" :taxonomy="taxonomy" editor />
     <button v-if="retryEdit" type="button" class="min-h-11 text-accent" :disabled="routingBusy" @click="enterEdit(retryEdit)">
       文章已保存，重新进入编辑地址
     </button>
+    <section v-if="recovery && !runtime.access.read" class="rounded-lg border border-border bg-surface p-5">
+      <p role="alert">创建结果未确认。当前账号不能查看管理文章，请联系有读取权限的人员核对文章是否已创建。再次提交可能重复创建。</p>
+      <button type="button" class="min-h-11 text-accent hover:underline" @click="recovery = undefined">已核对未创建，允许重新提交</button>
+    </section>
     <SaveRecovery
-      v-if="recovery" :submitted="recovery.submitted" :id="recovery.id" :conflict="recovery.conflict"
+      v-else-if="recovery" :submitted="recovery.submitted" :id="recovery.id" :conflict="recovery.conflict"
+      :can-edit="runtime.access.edit"
       :rejected-version="recovery.rejectedVersion" :articles="runtime.articles"
-      :busy="pending || uploading || refreshing || !!taxonomy.dialog.value"
+      :busy="pending || uploading || refreshing || (!options && !!taxonomy.dialog.value)"
       :try-begin-read="tryBeginRead" :reload-options="taxonomy.load"
       @finished="refreshing = false" @archived="acceptReadBack" @reconcile="reconcile"
     />
@@ -251,12 +279,13 @@ async function save() {
     <template v-else>
       <section v-if="draftStore.publication" class="grid gap-1 break-words rounded-lg border border-border bg-surface p-4" aria-label="当前文章状态">
         <p v-if="draftStore.publication.status === 3">已归档，不能再修改。</p>
-        <p v-else-if="draftStore.publication.status === 2" class="text-error">已发布。再次保存后，修改将直接对读者可见。</p>
+        <p v-else-if="draftStore.publication.status === 2" class="text-success">已发布。<span v-if="!readOnly">再次保存后，修改将直接对读者可见。</span></p>
         <p v-else>草稿，尚未发布。</p>
         <p>当前摘要：{{ draftStore.publication.digest }}</p>
-        <p v-if="draftStore.publication.status !== 3">保存时会根据正文重新生成摘要。</p>
+        <p v-if="createdWithoutEditor">文章 #{{ articleId }} 已保存。当前账号不能继续编辑该文章。<span v-if="draftStore.dirty">请复制保留尚未提交的修改。</span></p>
+        <p v-else-if="!readOnly">保存时会根据正文重新生成摘要。</p>
       </section>
-      <section v-if="draftStore.publication?.status === 3" class="grid gap-3">
+      <section v-if="readOnly" class="grid gap-3">
         <h2>本地正文（只读，可复制）</h2>
         <p>{{ draftStore.draft.title }} · {{ draftStore.draft.slug }}</p>
         <textarea readonly rows="8" aria-label="只读正文" :value="draftStore.draft.markdown" class="w-full rounded-lg border border-border bg-surface p-3" />
@@ -278,6 +307,7 @@ async function save() {
         :tag-ids="draftStore.draft.tagIds"
         :article-types="articleTypes"
         :tags="tags"
+        :options="options"
         :disabled="selectionLocked"
         :writes-disabled="locked"
         @update:title="draftStore.updateTitle($event)"

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, useId } from "vue"
+import { computed, inject, useId } from "vue"
 import { MdCatalog, MdPreview, type HeadList, type MdHeadingId } from "md-editor-v3"
 import "md-editor-v3/lib/preview.css"
 import { sanitizeMarkdown } from "@/security/sanitize-markdown"
+import { authorSuspendedKey } from "@/services/auth-session"
 import { currentTheme } from "@/theme/theme"
 
 /** Markdown 阅读器输入属性。 */
@@ -14,6 +15,8 @@ type Props = {
 }
 
 const props = withDefaults(defineProps<Props>(), { reading: false })
+// 内置缩放会把图片复制到 body，脱离作者布局的会话遮蔽范围。
+const authorLayout = inject(authorSuspendedKey, null) !== null
 const emit = defineEmits<{ catalog: [editorId: string, visible: boolean, headingId: MdHeadingId] }>()
 
 /** 当前组件实例独有的预览与目录 DOM 标识。 */
@@ -53,6 +56,7 @@ const sanitizedMarkdown = computed(
       <MdPreview
       :id="previewId"
       :model-value="sanitizedMarkdown"
+      :no-img-zoom-in="authorLayout"
       :sanitize="sanitizeMarkdown"
       language="zh-CN"
       preview-theme="github"

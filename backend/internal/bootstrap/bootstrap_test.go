@@ -21,6 +21,7 @@ import (
 	"github.com/PengYuee/SCYG.Blog/backend/internal/bootstrap"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/article"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/image"
+	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/auth"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/config"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/database"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/httpserver"
@@ -80,7 +81,11 @@ func withConfig(t *testing.T, options bootstrap.Options) bootstrap.Options {
 
 func validDependencies(telemetry *fakeTelemetry, db *fakeDatabase, migration *fakeMigration, server *fakeServer) bootstrap.Dependencies {
 	return bootstrap.Dependencies{
-		LoadConfig: config.Load,
+		LoadConfig: func(options config.Options) (config.Config, error) {
+			// 启动夹具不应因宿主机开启索引或配置 IAM 私钥而访问外部资源。
+			options.DisableEnvironment = true
+			return config.Load(options)
+		},
 		NewLogger: func(observability.LoggerOptions) (*slog.Logger, error) {
 			return slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil
 		},
@@ -263,7 +268,7 @@ func Test_Application_RejectsHTTPConstruction_and_closes_prior_resources_once(t 
 	}
 }
 
-func Test_Application_injects_stable_development_author_from_validated_config(t *testing.T) {
+func Test_Application_injects_stable_author_from_verified_request(t *testing.T) {
 	// Given
 	telemetry, db := &fakeTelemetry{}, &fakeDatabase{}
 	migration := &fakeMigration{version: migrations.CurrentVersion}
@@ -274,15 +279,8 @@ func Test_Application_injects_stable_development_author_from_validated_config(t 
 		captured = provider
 		return &image.Service{}, nil
 	}
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	//nolint:gosec // synthetic DSN used only to exercise development bootstrap wiring.
-	yaml := "database:\n  dsn: postgres://postgres:postgres@localhost:5432/scyg?sslmode=disable\narticle_images:\n  development_author_id: 0123456789abcdef0123456789abcdef\n"
-	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	// When
-	app, err := bootstrap.New(context.Background(), bootstrap.Options{ConfigFile: path, LogWriter: &bytes.Buffer{}}, dependencies)
+	app, err := bootstrap.New(t.Context(), withConfig(t, bootstrap.Options{LogWriter: &bytes.Buffer{}}), dependencies)
 	// Then
 	if err != nil {
 		t.Fatal(err)
@@ -290,10 +288,14 @@ func Test_Application_injects_stable_development_author_from_validated_config(t 
 	if captured == nil {
 		t.Fatal("development author provider was not injected")
 	}
-	first, firstErr := captured.CurrentAuthor(context.Background())
-	second, secondErr := captured.CurrentAuthor(context.Background())
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: "0123456789abcdef0123456789abcdef", Subject: "3aa94692-3d72-494e-ad1e-8275dac58beb"})
+	first, firstErr := captured.CurrentAuthor(ctx)
+	second, secondErr := captured.CurrentAuthor(ctx)
 	if firstErr != nil || secondErr != nil || first != second || first.String() != "0123456789abcdef0123456789abcdef" {
 		t.Fatalf("unstable author: %v %v %v %v", first, second, firstErr, secondErr)
+	}
+	if _, err := captured.CurrentAuthor(t.Context()); err == nil {
+		t.Fatal("未认证请求复用了上一请求的作者")
 	}
 	if shutdownErr := app.Shutdown(context.Background()); shutdownErr != nil {
 		t.Fatal(shutdownErr)

@@ -1,11 +1,15 @@
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils"
 import { createPinia } from "pinia"
+import { reactive } from "vue"
 import { createMemoryHistory, createRouter } from "vue-router"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import ArticleSettings from "@/components/editor/ArticleSettings.vue"
+import RichMarkdownEditor from "@/components/editor/RichMarkdownEditor.vue"
+import { Permission } from "@/generated/permissions"
 import { HttpRequestError } from "@/request/http-error"
+import { authorAccess } from "@/services/author-access"
 import type { AuthorRuntime } from "@/services/author-runtime"
-import { createFakeAuthorRuntime } from "../fixtures/fake-author"
+import { createFakeAuthorRuntime, createFakeSession } from "../fixtures/fake-author"
 import type { AuthorTag } from "@/services/author-contracts"
 import ArticleEditorView from "@/views/author/ArticleEditorView.vue"
 
@@ -65,6 +69,52 @@ async function enterTagName(wrapper: VueWrapper, name: string): Promise<void> {
   input.dispatchEvent(new Event("input", { bubbles: true }))
   await flushPromises()
 }
+
+it("唯一分类冲突后失去维护权，只重试读取选项，保留原分类和正文保存草稿", async () => {
+  const session = reactive(createFakeSession(undefined, [Permission.ArticleCreate, Permission.TaxonomyManage]))
+  const runtime = createFakeAuthorRuntime(session)
+  const remove = vi.spyOn(runtime.taxonomy, "deleteArticleType")
+    .mockRejectedValueOnce(new HttpRequestError("版本变化", 412, "STALE", null))
+  const options = vi.spyOn(runtime.editorOptions, "articleTypes")
+    .mockRejectedValueOnce(new Error("离线"))
+    .mockResolvedValueOnce([{ id: 1, name: "改名后的分类" }])
+  const create = vi.spyOn(runtime.articles, "create")
+  const wrapper = await mountEditor({ ...runtime, get access() { return authorAccess(session) } })
+  try {
+    await flushPromises()
+    const list = vi.spyOn(runtime.taxonomy, "listArticleTypes").mockRejectedValue(new Error("管理列表不可用"))
+    const detail = vi.spyOn(runtime.taxonomy, "articleType")
+    await wrapper.get('[data-testid="article-title"]').setValue("原草稿")
+    wrapper.getComponent(RichMarkdownEditor).vm.$emit("update:modelValue", "保留正文")
+    wrapper.getComponent(ArticleSettings).vm.$emit("update:articleTypeId", 1)
+    await wrapper.get('[role="combobox"]').trigger("click")
+    await wrapper.get('[aria-label="删除分类“工程笔记”"]').trigger("click")
+    await flushPromises()
+    modalButton("confirm-delete-article-type").click()
+    await flushPromises()
+    const save = wrapper.get('[data-testid="save-article"]')
+    expect(save.attributes("disabled")).toBeDefined()
+
+    session.permissions = [Permission.ArticleCreate]
+    await flushPromises()
+    expect(options).toHaveBeenCalledTimes(1)
+    expect(save.attributes("disabled")).toBeDefined()
+    await wrapper.get('[data-testid="taxonomy-read-error"] button').trigger("click")
+    await flushPromises()
+    expect(wrapper.get("select").text()).toContain("改名后的分类")
+    expect(save.attributes("disabled")).toBeUndefined()
+    expect(create).not.toHaveBeenCalled()
+    await save.trigger("click")
+    await flushPromises()
+    expect(create).toHaveBeenCalledOnce()
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: "原草稿", articleTypeId: 1, markdown: "保留正文", status: 1 }))
+    expect(remove).toHaveBeenCalledTimes(1)
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(detail).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+  }
+})
 
 describe("ArticleEditorView 标签管理", () => {
   it("选中标签的冲突读取失败后可以取消选择，解除保存限制，但不允许再次写字典", async () => {

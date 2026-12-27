@@ -2,6 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils"
 import { createMemoryHistory, createRouter, RouterView } from "vue-router"
 import { expect, it, vi } from "vitest"
 import { apiServicesKey, createApiServices } from "@/request/api-services"
+import type { Article } from "@/request/generated"
 import type { HttpTransport } from "@/request/transport"
 import { publicRoutes } from "@/router/modules/public"
 import { scrollRestorationKey } from "@/services/scroll-restoration"
@@ -15,10 +16,11 @@ it("从旧列表地址进入首页，保留筛选，滚动不翻页，第二页�
     requests.push(config)
     if (requests.length === 2) throw new Error("第二页暂不可用")
     const page = requests.length === 1 ? 1 : 2
-    const items = Array.from({ length: page === 1 ? 9 : 1 }, (_, index) => {
+    const items = Array.from({ length: page === 1 ? 9 : 1 }, (_, index): Article => {
       const id = (page - 1) * 9 + index + 1
       return {
         id, title: `Vue 文章 ${id}`, slug: `vue-${id}`, digest: "摘要", content: "正文",
+        author: { nickname: "原作者", avatarUrl: "" },
         articleTypeId: 2, articleType: { id: 2, name: "前端", image: null }, tagIds: [9],
         status: 2, support: 1, comment: 1, visited: id, version: 1,
         createdAt: "2026-07-11T00:00:00Z", updatedAt: null,

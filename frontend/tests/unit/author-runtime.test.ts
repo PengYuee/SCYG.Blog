@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { createApiServices } from "@/request/api-services"
 import type { HttpTransport } from "@/request/transport"
 import { createAuthorRuntime } from "@/services/author-runtime"
-import { createFakeAuthorRuntime } from "../fixtures/fake-author"
+import { createFakeAuthorRuntime, createFakeSession } from "../fixtures/fake-author"
 
 /** 创建不会执行网络请求的完整 transport。 */
 function transport(): HttpTransport {
@@ -13,8 +13,8 @@ function transport(): HttpTransport {
 describe("author runtime authentication boundary", () => {
   it("blocks mutations when the current session is anonymous", async () => {
     const runtime = createAuthorRuntime(createApiServices(transport(), "https://api.test"), () => ({ kind: "anonymous" }))
-    const result = await runtime.guard.execute("article", async () => "created")
-    expect(result).toMatchObject({ ok: false, error: { code: "MUTATION_BLOCKED", domain: "article" } })
+    const result = await runtime.guard.execute("create", async () => "created")
+    expect(result).toMatchObject({ ok: false, error: { code: "MUTATION_BLOCKED", domain: "create" } })
   })
 
   it("keeps the fake taxonomy compatible with versioned article types", async () => {
@@ -64,7 +64,8 @@ describe("author runtime authentication boundary", () => {
     vi.mocked(client.get).mockResolvedValue({ data: { items: [{ id: 9, name: "架构", image: null, menu: 2, version: 4, createdAt: "2026-07-11T00:00:00Z", updatedAt: null }], page: { number: 1, size: 100, totalItems: 1, totalPages: 1 } } })
     vi.mocked(client.post).mockResolvedValue({ data: { id: 9, name: "架构", image: null, menu: 2, version: 4, createdAt: "2026-07-11T00:00:00Z", updatedAt: null } })
     vi.mocked(client.delete).mockResolvedValue({ data: undefined })
-    const runtime = createAuthorRuntime(createApiServices(client, "https://api.test"), () => ({ kind: "authenticated", session: { accessToken: "token", tokenType: "Bearer", expiresAt: "2099-01-01T00:00:00Z" } }))
+    const session = createFakeSession(undefined, ["taxonomy.manage"])
+    const runtime = createAuthorRuntime(createApiServices(client, "https://api.test"), () => ({ kind: "authenticated", session }))
 
     // When: 分类走真实创建与删除。
     const listed = await runtime.taxonomy.listArticleTypes()
@@ -85,7 +86,8 @@ describe("author runtime authentication boundary", () => {
     vi.mocked(client.get).mockResolvedValue({ data: { items: [tagResponse], page: { number: 1, size: 100, totalItems: 1, totalPages: 1 } } })
     vi.mocked(client.post).mockResolvedValue({ data: tagResponse })
     vi.mocked(client.delete).mockResolvedValue({ data: undefined })
-    const runtime = createAuthorRuntime(createApiServices(client, "https://api.test"), () => ({ kind: "authenticated", session: { accessToken: "token", tokenType: "Bearer", expiresAt: "2099-01-01T00:00:00Z" } }))
+    const session = createFakeSession(undefined, ["taxonomy.manage"])
+    const runtime = createAuthorRuntime(createApiServices(client, "https://api.test"), () => ({ kind: "authenticated", session }))
 
     // When: 标签依次执行真实读取、创建和版本化删除。
     const listed = await runtime.taxonomy.listTags()

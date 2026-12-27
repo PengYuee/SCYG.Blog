@@ -23,7 +23,7 @@ http:
   shutdown_timeout: 10s
   trusted_proxies: []
   cors_allowed_origins:
-    - http://localhost:5173
+    - https://blog.localhost:8443
 
 # 普通应用数据库连接与连接池配置；请替换密码占位值。
 database:
@@ -40,6 +40,26 @@ docs:
 telemetry:
   otlp_endpoint: ""
 
+# 仅签发匿名搜索凭证；生产环境另设 SCYG_AUTH_JWT_SECRET（至少 32 字节）。
+auth:
+  issuer: scyg-api
+
+# 在 IAM 分别登记登录回调 https://blog.localhost:8443/api/v1/auth/callback
+# 和退出回跳 https://blog.localhost:8443/。个人中心为签发方下的 /account。
+iam:
+  origin: https://blog.localhost:8443
+  issuer: https://localhost:23100/
+  web_id: blog-web
+  api_id: blog-api
+  service_id: blog-service
+  # 相对路径以本 YAML 所在目录为准。可留空使用系统信任根。
+  ca_file: ""
+  # 目录内放置三份独立的 PKCS#8 PEM RSA 私钥（至少 2048 位）：
+  # blog-web.key、blog-api.key、blog-service.key，以及独立的 32 字节随机原始文件 blog.session。
+  # 生产 API 必填；开发或测试留空时，登录、内省和资料查询不可用。
+  keys_dir: ""
+  idle: 168h
+  max_age: 720h
 
 # Internal-network Agent integration; do not expose these gRPC ports publicly.
 agent:
@@ -50,7 +70,8 @@ agent:
   sse_idle_timeout: 30s
   grpc_shutdown_timeout: 10s
 
-# Agent 集成启用时连接共享 Redis；所有 Blog 副本使用同一环境前缀。
+# IAM 会话复用以下 Redis 地址和超时，使用 <prefix>:blog:iam 独立键空间。
+# 所有 Blog 副本使用同一环境前缀和同一组密钥。
 # IP 只用于频率，匿名身份由独立凭证签发；不设置本地降级桶。
 public_search:
   redis_url: redis://127.0.0.1:6379/0
@@ -89,8 +110,7 @@ article_images:
   max_file_bytes: 5242880
   max_pixels: 25000000
   max_dimension: 8192
-  # 仅 development 可填写 32 位小写十六进制作者 ID；留空时写入仍不可用。
-  development_author_id: ""
+
 # 仅供 review、integration、e2e 与 F3 使用，不会进入运行时业务配置。
 qa:
   # PostgreSQL 管理连接必须指向 postgres；账号需有 CREATEDB 权限，仅供迁移 up 自动建库及隔离测试清理。

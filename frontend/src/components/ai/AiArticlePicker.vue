@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from "vue"
 import { useApiServices } from "@/request/api-services"
+import { HttpRequestError } from "@/request/http-error"
 import type { ArticleDetail } from "@/types/article"
 import AiError from "@/components/ai/AiError.vue"
 const props = defineProps<{ modelValue: number[]; disabled: boolean }>()
@@ -36,7 +37,14 @@ async function search(next = false): Promise<void> {
     items.value = [...previous, ...result.items.filter((item) => { if (seen.has(item.id)) return false; seen.add(item.id); return true })]
     page.value = requested
     hasNext.value = requested + 1 < result.totalPages
-  } catch (failure) { if (own === generation) error.value = failure } finally { if (own === generation) busy.value = false }
+  } catch (failure) {
+    if (own !== generation) return
+    if (failure instanceof HttpRequestError && (failure.status === 401 || failure.status === 403)) {
+      items.value = []
+      hasNext.value = false
+    }
+    error.value = failure
+  } finally { if (own === generation) busy.value = false }
 }
 function toggle(id: number, checked: boolean): void {
   if (!Number.isSafeInteger(id) || id <= 0) return

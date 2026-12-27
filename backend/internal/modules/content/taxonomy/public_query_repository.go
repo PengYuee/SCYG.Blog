@@ -26,14 +26,19 @@ type publicTagProjectionRow struct {
 }
 
 func (repo *Repository) listPublicArticleTypes(ctx context.Context, name string, page, size int) ([]publicArticleTypeProjectionRow, int64, error) {
-	query := repo.publicArticleTypeQuery(ctx, name)
 	var total int64
-	if err := query.Session(&gorm.Session{}).Distinct("at.id").Count(&total).Error; err != nil {
-		return nil, 0, translateDatabase(err)
-	}
 	var rows []publicArticleTypeProjectionRow
-	if err := query.Select("at.id, at.name, at.image, at.version, COUNT(a.id) AS article_count").Group("at.id, at.name, at.image, at.version").Order("article_count DESC, at.id ASC").Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
-		return nil, 0, translateDatabase(err)
+	err := repo.withPageSnapshot(ctx, func(tx *gorm.DB) error {
+		query := (&Repository{db: tx}).publicArticleTypeQuery(ctx, name)
+		if err := query.Session(&gorm.Session{}).Distinct("at.id").Count(&total).Error; err != nil {
+			return err
+		}
+		return query.Select("at.id, at.name, at.image, at.version, COUNT(a.id) AS article_count").
+			Group("at.id, at.name, at.image, at.version").Order("article_count DESC, at.id ASC").
+			Limit(size).Offset((page - 1) * size).Scan(&rows).Error
+	})
+	if err != nil {
+		return nil, 0, err
 	}
 	return rows, total, nil
 }
@@ -60,14 +65,19 @@ func (repo *Repository) publicArticleTypeQuery(ctx context.Context, name string)
 }
 
 func (repo *Repository) listPublicTags(ctx context.Context, name string, page, size int) ([]publicTagProjectionRow, int64, error) {
-	query := repo.publicTagQuery(ctx, name)
 	var total int64
-	if err := query.Session(&gorm.Session{}).Distinct("t.id").Count(&total).Error; err != nil {
-		return nil, 0, translateDatabase(err)
-	}
 	var rows []publicTagProjectionRow
-	if err := query.Select("t.id, t.name, t.version, COUNT(a.id) AS article_count").Group("t.id, t.name, t.version").Order("article_count DESC, t.id ASC").Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
-		return nil, 0, translateDatabase(err)
+	err := repo.withPageSnapshot(ctx, func(tx *gorm.DB) error {
+		query := (&Repository{db: tx}).publicTagQuery(ctx, name)
+		if err := query.Session(&gorm.Session{}).Distinct("t.id").Count(&total).Error; err != nil {
+			return err
+		}
+		return query.Select("t.id, t.name, t.version, COUNT(a.id) AS article_count").
+			Group("t.id, t.name, t.version").Order("article_count DESC, t.id ASC").
+			Limit(size).Offset((page - 1) * size).Scan(&rows).Error
+	})
+	if err != nil {
+		return nil, 0, err
 	}
 	return rows, total, nil
 }

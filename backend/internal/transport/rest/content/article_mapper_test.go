@@ -8,6 +8,7 @@ import (
 
 	generated "github.com/PengYuee/SCYG.Blog/backend/internal/generated/openapi"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/article"
+	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/user"
 )
 
 func Test_ContentREST_response_mapping_rejects_invalid_article_identity(t *testing.T) {
@@ -16,11 +17,11 @@ func Test_ContentREST_response_mapping_rejects_invalid_article_identity(t *testi
 	item.ID = 0
 
 	// When
-	_, err := articleDTO(item)
+	_, err := mapArticle(item, user.Profile{Nickname: "博客用户"})
 
 	// Then
 	if err == nil {
-		t.Fatal("articleDTO() error = nil")
+		t.Fatal("mapArticle() error = nil")
 	}
 }
 
@@ -30,11 +31,11 @@ func Test_ContentREST_response_mapping_rejects_overflow_version(t *testing.T) {
 	item.Version = math.MaxUint64
 
 	// When
-	_, err := articleDTO(item)
+	_, err := mapArticle(item, user.Profile{Nickname: "博客用户"})
 
 	// Then
 	if err == nil {
-		t.Fatal("articleDTO() error = nil")
+		t.Fatal("mapArticle() error = nil")
 	}
 }
 
@@ -44,10 +45,10 @@ func Test_ContentREST_response_mapping_preserves_article_counters(t *testing.T) 
 	item.Support, item.Comment, item.Visited = 7, 8, 9
 
 	// When
-	dto, err := articleDTO(item)
+	dto, err := mapArticle(item, user.Profile{Nickname: "博客用户"})
 	// Then
 	if err != nil {
-		t.Fatalf("articleDTO() error = %v", err)
+		t.Fatalf("mapArticle() error = %v", err)
 	}
 	if dto.Support != 7 || dto.Comment != 8 || dto.Visited != 9 {
 		t.Fatalf("counters = %d/%d/%d", dto.Support, dto.Comment, dto.Visited)
@@ -60,7 +61,7 @@ func Test_ContentREST_response_mapping_accepts_max_contract_identity_and_version
 	item.ID, item.ArticleTypeID, item.TagIDs, item.Version = math.MaxInt64, math.MaxInt64, []int64{math.MaxInt64}, math.MaxInt64
 
 	// When
-	dto, err := articleDTO(item)
+	dto, err := mapArticle(item, user.Profile{Nickname: "博客用户"})
 	etag, tagErr := entityTag(item.Version)
 
 	// Then
@@ -90,8 +91,8 @@ func Test_ContentREST_response_mapping_rejects_invalid_article_text(t *testing.T
 		t.Run(testCase.name, func(t *testing.T) {
 			item := validArticleResult()
 			testCase.mutate(&item)
-			if _, err := articleDTO(item); err == nil {
-				t.Fatalf("articleDTO(%s) error = nil", testCase.name)
+			if _, err := mapArticle(item, user.Profile{Nickname: "博客用户"}); err == nil {
+				t.Fatalf("mapArticle(%s) error = nil", testCase.name)
 			}
 		})
 	}
@@ -106,11 +107,11 @@ func Test_ContentREST_response_mapping_rejects_noncanonical_slug(t *testing.T) {
 			item.Slug = slug
 
 			// When
-			_, err := articleDTO(item)
+			_, err := mapArticle(item, user.Profile{Nickname: "博客用户"})
 
 			// Then
 			if err == nil {
-				t.Fatalf("articleDTO(%q) 未拒绝非规范 slug", slug)
+				t.Fatalf("mapArticle(%q) 未拒绝非规范 slug", slug)
 			}
 		})
 	}
@@ -122,8 +123,8 @@ func Test_ContentREST_response_mapping_accepts_canonical_slug_boundaries(t *test
 		t.Run(slug[:1], func(t *testing.T) {
 			item := validArticleResult()
 			item.Slug = slug
-			if _, err := articleDTO(item); err != nil {
-				t.Fatalf("articleDTO(%q) 错误 = %v", slug, err)
+			if _, err := mapArticle(item, user.Profile{Nickname: "博客用户"}); err != nil {
+				t.Fatalf("mapArticle(%q) 错误 = %v", slug, err)
 			}
 		})
 	}
@@ -154,5 +155,5 @@ func Test_ContentREST_sort_values_preserve_openapi_camel_case(t *testing.T) {
 
 func validArticleResult() article.Result {
 	now := time.Unix(1, 0).UTC()
-	return article.Result{ID: 1, ArticleTypeID: 2, ArticleTypeName: "News", Title: "Title", Slug: "title", Digest: "Digest", Content: "Body", Status: "published", TagIDs: []int64{3}, Version: 1, CreatedAt: now, ModifiedAt: now}
+	return article.Result{ID: 1, AuthorID: "abcdef0123456789abcdef0123456789", ArticleTypeID: 2, ArticleTypeName: "News", Title: "Title", Slug: "title", Digest: "Digest", Content: "Body", Status: "published", TagIDs: []int64{3}, Version: 1, CreatedAt: now, ModifiedAt: now}
 }

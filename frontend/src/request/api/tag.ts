@@ -56,12 +56,12 @@ export function createTagApi(client: HttpTransport): TagApi {
     async update(request: TagUpdateRequest): Promise<AuthorTag> {
       const changes: PatchManageTagData["body"] = request.changes.name === undefined ? {} : { name: request.changes.name }
       const path: PatchManageTagData["path"] = { tagId: request.id }
-      const headers: PatchManageTagData["headers"] = { "If-Match": `"${request.version}"` }
+      const headers: Pick<PatchManageTagData["headers"], "If-Match"> = { "If-Match": `"${request.version}"` }
       return mapTag(parseBoundary(zTag, (await client.patch(`${TAG_ROUTE}/${path.tagId}`, changes, { headers, authPolicy: "author" })).data, "tag update"))
     },
     async delete(target: TagDeleteTarget): Promise<void> {
       const path: DeleteManageTagData["path"] = { tagId: target.id }
-      const headers: DeleteManageTagData["headers"] = { "If-Match": `"${target.version}"` }
+      const headers: Pick<DeleteManageTagData["headers"], "If-Match"> = { "If-Match": `"${target.version}"` }
       await client.delete(`${TAG_ROUTE}/${path.tagId}`, { headers, authPolicy: "author" })
     },
   }

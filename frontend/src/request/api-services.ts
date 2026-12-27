@@ -7,10 +7,12 @@ import { createPublicTaxonomyApi, type PublicTaxonomyApi } from "@/request/api/p
 import { createTagApi, type TagApi } from "@/request/api/tag"
 import type { HttpTransport } from "@/request/transport"
 import { createAiApi, type AiApi } from "@/request/api/ai"
+import { createEditorOptionsApi } from "@/request/api/editor-options"
 
 export type ApiServices = {
+  readonly editorOptions: ReturnType<typeof createEditorOptionsApi>
   readonly ai: AiApi
-  /** 用户名密码登录 API。 */ readonly auth: AuthApi
+  /** 本站 Cookie 会话。 */ readonly auth: AuthApi
   /** 文章 API 适配器。 */ readonly article: ArticleApi
   /** 正文图片 API 适配器。 */ readonly articleImage: ArticleImageApi
   /** 管理端文章分类 API 适配器。 */ readonly articleType: ArticleTypeApi
@@ -24,6 +26,7 @@ export const apiServicesKey: InjectionKey<ApiServices> = Symbol("api-services")
 /** 使用显式传入的传输层和服务地址创建一次 API 服务容器。 */
 export function createApiServices(client: HttpTransport, serverUrl: string): ApiServices {
   return {
+    editorOptions: createEditorOptionsApi(client),
     ai: createAiApi(client, serverUrl),
     auth: createAuthApi(client),
     article: createArticleApi(client),

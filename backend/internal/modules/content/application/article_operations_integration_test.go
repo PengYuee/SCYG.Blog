@@ -17,8 +17,6 @@ import (
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/operation"
 )
 
-const operationUser = "abcdef0123456789abcdef0123456789"
-
 type mutablePolicy struct{ denied atomic.Bool }
 
 func (policy *mutablePolicy) Authorize(context.Context, module.Action, module.Resource) error {

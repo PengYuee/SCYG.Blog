@@ -4,7 +4,7 @@
 
 ## 适用范围
 
-本文描述从浏览器到 Agent 的流式订阅。APISIX 是对外 HTTP/SSE 入口，Blog 验证作者 JWT 或匿名搜索凭证并建立内部 gRPC 订阅，Agent HTTP 仅提供健康检查。内部协议以 [AgentControlService](../../../contracts/proto/scyg/agent/v1/agent_control_service.proto) 为准，帧编码以 [event_subscription.py](../../../agent/src/scyg_agent/application/event_subscription.py) 为准。
+本文描述从浏览器到 Agent 的流式订阅。APISIX 是对外 HTTP/SSE 入口，每次订阅或重订时 Blog 都会验证[作者会话和预期主体](../../iam-integration.md#登录恢复与退出)或匿名搜索凭证，再建立内部 gRPC 订阅。Agent HTTP 仅提供健康检查。内部协议以 [AgentControlService](../../../contracts/proto/scyg/agent/v1/agent_control_service.proto) 为准，帧编码以 [event_subscription.py](../../../agent/src/scyg_agent/application/event_subscription.py) 为准。
 
 ## 当前传输表面
 

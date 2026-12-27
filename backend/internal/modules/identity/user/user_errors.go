@@ -1,7 +1,11 @@
-// Package user owns persisted user identities and password verification.
+// Package user owns local identities linked to IAM.
 package user
 
 import "errors"
 
-// ErrNotFound indicates that no active user matched the query.
-var ErrNotFound = errors.New("user not found")
+var (
+	// ErrInvalidUser indicates that an identity violates its invariants.
+	ErrInvalidUser = errors.New("invalid user")
+	// ErrNotFound indicates that no local association matched the query.
+	ErrNotFound = errors.New("user not found")
+)

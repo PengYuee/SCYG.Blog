@@ -1,55 +1,36 @@
-"""Exercise APISIX -> Blog JWT -> Agent RPC -> provider -> durable result and SSE."""
+"""Exercise APISIX -> Blog IAM session -> Agent RPC -> provider -> durable result and SSE."""
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
-import subprocess
-import time
 from http import HTTPStatus
-from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import httpx
+from pydantic import BaseModel, Field
+
+from scripts.smoke_session import check_config, gateway, login
+from scripts.smoke_stream import request_json, response_json, verify_chat, verify_frames
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 
 class SmokeArguments(argparse.Namespace):
-    compose_project: str | None = None
+    compose_project: str = ""
+    check_config: bool = False
 
 
-def request_json(
-    client: httpx.Client,
-    path: str,
-    *,
-    body: bytes | None = None,
-    key: str = "",
-    method: str | None = None,
-) -> dict[str, object]:
-    headers = {"Content-Type": "application/json"}
-    if key:
-        headers["Idempotency-Key"] = key
-    response = client.request(
-        method or ("GET" if body is None else "POST"),
-        path,
-        content=body,
-        headers=headers,
-        timeout=30,
-    )
-    _ = response.raise_for_status()
-    return response_json(response)
+class User(BaseModel):
+    id: str
 
 
-def response_json(response: httpx.Response) -> dict[str, object]:
-    value = cast("object", response.json())
-    if not isinstance(value, dict):
-        message = "Expected a JSON object from the real service"
-        raise TypeError(message)
-    return cast("dict[str, object]", value)
+class Session(BaseModel):
+    user: User
+    all_permissions: bool = Field(alias="allPermissions")
+    permissions: list[str]
 
 
 def expect_error(status: int, operation: Callable[[], object]) -> None:
@@ -68,111 +49,22 @@ def expect_error(status: int, operation: Callable[[], object]) -> None:
     raise RuntimeError(message)
 
 
-def collect_frames(
-    client: httpx.Client,
-    path: str,
-    cursor: str = "",
-) -> list[tuple[str, bytes]]:
-    headers = {"Accept": "text/event-stream"}
-    if cursor:
-        headers["Last-Event-ID"] = cursor
-    frames: list[tuple[str, bytes]] = []
-    with client.stream("GET", path, headers=headers) as response:
-        _ = response.raise_for_status()
-        if response.headers["content-type"].split(";", 1)[0] != "text/event-stream":
-            message = "Expected the real SSE response"
-            raise RuntimeError(message)
-        pending = bytearray()
-        frame = bytearray()
-        event_id = ""
-        for chunk in response.iter_raw():
-            pending.extend(chunk)
-            while b"\n" in pending:
-                line, _, remaining = pending.partition(b"\n")
-                pending = bytearray(remaining)
-                line += b"\n"
-                frame.extend(line)
-                if line.startswith(b"id:"):
-                    event_id = line[3:].strip().decode("ascii")
-                if bytes(line) in (b"\n", b"\r\n"):
-                    if event_id:
-                        frames.append((event_id, bytes(frame)))
-                    frame.clear()
-                    event_id = ""
-    return frames
-
-
-def wait_for_success(client: httpx.Client, run_path: str) -> None:
-    deadline = time.monotonic() + 180
-    while True:
-        snapshot = request_json(client, run_path)
-        if snapshot["status"] in {"succeeded", "failed", "cancelled"}:
-            break
-        if time.monotonic() >= deadline:
-            message = "Real provider run did not reach a terminal state"
-            raise RuntimeError(message)
-        time.sleep(0.5)
-    if snapshot["status"] != "succeeded" or snapshot.get("result") is None:
-        message = "Real provider run did not persist a successful result"
-        raise RuntimeError(message)
-
-
-def verify_frames(client: httpx.Client, events_path: str) -> None:
-    frames = collect_frames(client, events_path)
-    if not frames or not any(b"event: run_succeeded" in frame for _, frame in frames):
-        message = "Real SSE replay did not include the terminal frame"
-        raise RuntimeError(message)
-    if len(frames) > 1:
-        replayed = collect_frames(client, events_path, frames[0][0])
-        if replayed != frames[1:]:
-            message = "Last-Event-ID replay lost or duplicated durable frames"
-            raise RuntimeError(message)
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    _ = parser.add_argument("--compose-project")
+    _ = parser.add_argument("--compose-project", required=True)
+    _ = parser.add_argument("--check-config", action="store_true")
     arguments = parser.parse_args(namespace=SmokeArguments())
-    base = os.environ.get("SCYG_BLOG_HTTP_BASE_URL")
-    if arguments.compose_project:
-        root = Path(__file__).resolve().parents[2]
-        endpoint = subprocess.run(
-            (
-                "docker",
-                "compose",
-                "-p",
-                arguments.compose_project,
-                "-f",
-                "compose.yaml",
-                "port",
-                "apisix",
-                "9080",
-            ),
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=30,
-        ).stdout.strip()
-        if not endpoint or "\n" in endpoint:
-            message = "Expected one published APISIX HTTP endpoint"
-            raise RuntimeError(message)
-        base = f"http://{endpoint}"
-    if base is None:
-        base = f"http://127.0.0.1:{os.environ.get('SCYG_API_PORT', '8080')}"
-    base = base.rstrip("/")
-    credentials = json.dumps(
-        {
-            "username": os.environ.get("SCYG_QA_USERNAME", "admin"),
-            "password": os.environ.get("SCYG_QA_PASSWORD", "666666"),
-        }
-    ).encode()
-    with httpx.Client(base_url=base, timeout=30) as client:
-        if arguments.compose_project and client.get("/ready").status_code != HTTPStatus.NOT_FOUND:
-            message = "The gateway must not expose Blog readiness"
-            raise RuntimeError(message)
-        login = request_json(client, "/api/v1/auth/login", body=credentials)
-        token = str(login["accessToken"])
+    certificate = check_config(arguments.compose_project)
+    if arguments.check_config:
+        return
+    if os.environ.get("SCYG_QA_CONFIRM") != "isolated":
+        message = "请先确认隔离验收及模型费用"
+        raise SystemExit(message)
+    with gateway(arguments.compose_project, certificate) as client:
+        for path in ("/ready", "/internal/iam/permissions"):
+            if client.get(path).status_code != HTTPStatus.NOT_FOUND:
+                message = f"网关不应开放 {path}"
+                raise RuntimeError(message)
         key = str(uuid4())
         expect_error(
             401,
@@ -183,7 +75,14 @@ def main() -> None:
                 key=key,
             ),
         )
-        client.headers["Authorization"] = f"Bearer {token}"
+        login(client)
+        session = Session.model_validate(request_json(client, "/api/v1/auth/me"))
+        if not session.all_permissions and not {"article.read", "ai.use"}.issubset(
+            session.permissions
+        ):
+            message = "当前验收账号缺少作者 AI 双权限"
+            raise RuntimeError(message)
+        client.headers["X-Expected-User-Id"] = session.user.id
         # Business validation failure must not consume the UUID key.
         expect_error(
             400,
@@ -207,7 +106,7 @@ def main() -> None:
         if replay["runId"] != run_id:
             message = "Idempotent create returned another resource"
             raise RuntimeError(message)
-        wait_for_success(client, run_path)
+        verify_chat(client, run_path)
         replay = request_json(client, "/api/v1/ai/chat", body=b"null", key=key)
         if (
             replay["runId"] != run_id
@@ -239,7 +138,13 @@ def main() -> None:
                 method="POST",
             ),
         )
-        verify_frames(client, run_path + "/events")
+        writing = request_json(
+            client,
+            "/api/v1/ai/write",
+            body=b'{"topic":"A fictional moon garden","request_requirements":true}',
+            key=str(uuid4()),
+        )
+        verify_frames(client, f"/api/v1/runs/{writing['runId']}/events")
     print("Blog/Agent real business smoke passed: provider result, key replay and SSE")
 
 

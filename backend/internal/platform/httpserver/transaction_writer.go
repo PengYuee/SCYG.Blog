@@ -50,14 +50,14 @@ func (writer *transactionWriter) WriteHeader(status int) {
 	writer.status = status
 }
 
-// WriteHeaderNow records an implicit successful status without forcing a commit.
+// WriteHeaderNow records Gin's pending status without forcing a commit.
 func (writer *transactionWriter) WriteHeaderNow() {
 	if writer.committed {
 		writer.delegate.WriteHeaderNow()
 		return
 	}
 	if writer.status == 0 {
-		writer.status = http.StatusOK
+		writer.status = writer.delegate.Status()
 	}
 }
 
@@ -79,13 +79,10 @@ func (writer *transactionWriter) WriteString(content string) (int, error) {
 	return writer.body.WriteString(content)
 }
 
-// Status returns the transaction status or the delegate status after commit.
+// Status preserves Gin's pending status until the handler chooses a response.
 func (writer *transactionWriter) Status() int {
-	if writer.committed {
+	if writer.committed || writer.status == 0 {
 		return writer.delegate.Status()
-	}
-	if writer.status == 0 {
-		return http.StatusOK
 	}
 	return writer.status
 }
@@ -156,16 +153,31 @@ func (writer *transactionWriter) CloseNotify() <-chan bool { return writer.deleg
 // Pusher returns the delegate's optional HTTP/2 server-push implementation.
 func (writer *transactionWriter) Pusher() http.Pusher { return writer.delegate.Pusher() }
 
-// commit copies transaction headers, status, and body exactly once.
-func (writer *transactionWriter) commit() error {
-	if writer.committed {
-		return nil
+// finish leaves an unwritten response to Gin, which renders its default
+// 404/405 body only after the middleware chain returns.
+func (writer *transactionWriter) finish() error {
+	if writer.Written() {
+		return writer.commit()
 	}
+	writer.copyHeaders()
+	return nil
+}
+
+// copyHeaders transfers middleware headers without sending them to the client.
+func (writer *transactionWriter) copyHeaders() {
 	target := writer.delegate.Header()
 	clear(target)
 	for key, values := range writer.header {
 		target[key] = append([]string(nil), values...)
 	}
+}
+
+// commit copies transaction headers, status, and body exactly once.
+func (writer *transactionWriter) commit() error {
+	if writer.committed {
+		return nil
+	}
+	writer.copyHeaders()
 	writer.delegate.WriteHeader(writer.Status())
 	writer.delegate.WriteHeaderNow()
 	writer.committed = true

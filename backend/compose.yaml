@@ -20,9 +20,10 @@ services:
       - no-new-privileges:true
 
   migrate:
-    build:
+    build: &blog_build
       context: ..
       dockerfile: backend/Dockerfile
+      secrets: [go_netrc]
     entrypoint: ["/migrate", "-config=", "up"]
     restart: "no"
     environment:
@@ -42,17 +43,22 @@ services:
       - no-new-privileges:true
 
   api:
-    build:
-      context: ..
-      dockerfile: backend/Dockerfile
+    build: *blog_build
     restart: unless-stopped
     environment:
       SCYG_APP_ENV: production
       SCYG_APP_LOG_LEVEL: info
       SCYG_DATABASE_DSN: ${SCYG_DATABASE_DSN:?必须设置 SCYG_DATABASE_DSN}
       SCYG_AUTH_JWT_SECRET: ${SCYG_AUTH_JWT_SECRET:?Set Blog JWT signing secret}
+      SCYG_IAM_ISSUER: ${SCYG_IAM_ISSUER:?Set the IAM HTTPS issuer ending in /}
+      SCYG_IAM_ORIGIN: &blog_origin ${SCYG_IAM_ORIGIN:?Set the public Blog HTTPS origin without a trailing slash}
+      SCYG_IAM_KEYS_DIR: /run/blog-iam
+      SCYG_IAM_CA_FILE: ${SCYG_IAM_CA_FILE:-}
+      SCYG_PUBLIC_SEARCH_REDIS_URL: ${SCYG_PUBLIC_SEARCH_REDIS_URL:?Set the Redis URL reachable from the API container}
+      SCYG_PUBLIC_SEARCH_PREFIX: ${SCYG_PUBLIC_SEARCH_PREFIX:-scyg:production}
       SCYG_HTTP_HOST: 0.0.0.0
       SCYG_HTTP_PORT: "8080"
+      SCYG_HTTP_CORS_ALLOWED_ORIGINS: *blog_origin
       SCYG_DOCS_ENABLED: "false"
       SCYG_AGENT_ENABLED: ${SCYG_AGENT_ENABLED:-false}
       SCYG_AGENT_TARGET: ${SCYG_AGENT_TARGET:-agent:9090}
@@ -68,12 +74,22 @@ services:
     read_only: true
     volumes:
       - article-images:/app/data/article-images
+      - type: bind
+        source: ${SCYG_IAM_KEYS_DIR:?Set the host IAM key directory outside the repository}
+        target: /run/blog-iam
+        read_only: true
+        bind:
+          create_host_path: false
     tmpfs:
       - /tmp:size=16m,mode=1777
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+
+secrets:
+  go_netrc:
+    file: ${SCYG_GO_NETRC:?Set SCYG_GO_NETRC to a dedicated read-only .netrc outside the repository}
 
 volumes:
   postgres-data:

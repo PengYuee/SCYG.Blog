@@ -6,8 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+
 	identityauth "github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/auth"
-	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/user"
 )
 
 func TestPublicSearchCredentialsStayOutsideAuthorDomain(t *testing.T) {
@@ -15,10 +16,6 @@ func TestPublicSearchCredentialsStayOutsideAuthorDomain(t *testing.T) {
 	clock := func() time.Time { return now }
 	secret := []byte(strings.Repeat("s", 32))
 	anonymous, err := NewPublicSearchTokens(secret, "blog", time.Hour, clock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	author, err := identityauth.NewTokenService(secret, "blog", time.Hour, clock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,17 +35,21 @@ func TestPublicSearchCredentialsStayOutsideAuthorDomain(t *testing.T) {
 	if err != nil || firstSubject == secondSubject {
 		t.Fatal("issuance reused anonymous identity")
 	}
-	if _, err := author.Verify(first); err == nil {
+	ctx := WithAnonymousSubject(context.Background(), firstSubject)
+	if _, err := (ContextCurrentAuthor{}).CurrentAuthor(ctx); err == nil {
 		t.Fatal("anonymous credential authenticated an author")
 	}
-	authorToken, _, err := author.Issue(identityauth.Principal{UserID: user.ID(strings.Repeat("a", 32)), Username: "author"})
+	// 即使签名和有效期符合旧版作者登录约定，也不能充当匿名凭证。
+	authorToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"iss": "blog", "sub": strings.Repeat("a", 32), "username": "author",
+		"iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
+	}).SignedString(secret)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := anonymous.Verify(authorToken); err == nil {
 		t.Fatal("author credential entered public credential domain")
 	}
-	ctx := WithAnonymousSubject(context.Background(), firstSubject)
 	if _, ok := identityauth.PrincipalFromContext(ctx); ok {
 		t.Fatal("anonymous identity installed an author principal")
 	}

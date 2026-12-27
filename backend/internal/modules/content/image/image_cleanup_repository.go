@@ -21,15 +21,15 @@ type cleanupCandidate struct {
 
 // ClaimExpiredPending claims pending images eligible for cleanup.
 func (repo *Repository) ClaimExpiredPending(ctx context.Context, cutoff, now time.Time, limit int) ([]cleanupCandidate, error) {
-	return repo.claimExpired(ctx, "pending", cutoff, now, limit)
+	return repo.claimExpired(ctx, ArticleImageStatusPending, cutoff, now, limit)
 }
 
 // ClaimExpiredOrphaned claims orphaned images eligible for cleanup.
 func (repo *Repository) ClaimExpiredOrphaned(ctx context.Context, cutoff, now time.Time, limit int) ([]cleanupCandidate, error) {
-	return repo.claimExpired(ctx, "orphaned", cutoff, now, limit)
+	return repo.claimExpired(ctx, ArticleImageStatusOrphaned, cutoff, now, limit)
 }
 
-func (repo *Repository) claimExpired(ctx context.Context, status string, cutoff, now time.Time, limit int) ([]cleanupCandidate, error) {
+func (repo *Repository) claimExpired(ctx context.Context, status ArticleImageStatus, cutoff, now time.Time, limit int) ([]cleanupCandidate, error) {
 	if limit < 1 {
 		return []cleanupCandidate{}, nil
 	}
@@ -40,45 +40,36 @@ func (repo *Repository) claimExpired(ctx context.Context, status string, cutoff,
 	claimExpiresAt := now.UTC().Add(cleanupClaimTTL)
 	var rows []imageModel
 	err = repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var selected []imageModel
-		if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Where("status = ? AND expires_at <= ? AND (cleanup_claim_token IS NULL OR cleanup_claim_expires_at <= ?)", status, cutoff.UTC(), now.UTC()).Order("expires_at ASC, id ASC").Limit(limit).Find(&selected).Error; err != nil {
+		claimable := func() *gorm.DB {
+			query := tx.WithContext(ctx).Model(&imageModel{}).
+				Where("status = ? AND expires_at <= ?", string(status), cutoff.UTC()).
+				Where("(cleanup_claim_token IS NULL OR cleanup_claim_expires_at <= ?)", now.UTC())
+			if status == ArticleImageStatusOrphaned {
+				// 选取和领取共用无引用条件；实际删除文件前仍独立复核。
+				query = query.Where("NOT EXISTS (SELECT 1 FROM article_image_references WHERE image_id = article_images.id)")
+			}
+			return query
+		}
+		if err := claimable().Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Order("expires_at ASC, id ASC").Limit(limit).Find(&rows).Error; err != nil {
 			return translateDatabase(err)
 		}
-		eligible := selected[:0]
-		for _, row := range selected {
-			if status == string(ArticleImageStatusOrphaned) {
-				id, err := NewArticleImageID(row.ID)
-				if err != nil {
-					return internal(fmt.Errorf("map cleanup candidate image id: %w", err))
-				}
-				count, err := (&Repository{db: tx}).CountReferencesForLockedImage(ctx, id)
-				if err != nil {
-					return err
-				}
-				if count > 0 {
-					continue
-				}
-			}
-			eligible = append(eligible, row)
-		}
-		if len(eligible) == 0 {
+		if len(rows) == 0 {
 			return nil
 		}
-		ids := make([]string, len(eligible))
-		for index := range eligible {
-			ids[index] = eligible[index].ID
+		ids := make([]string, len(rows))
+		for index := range rows {
+			ids[index] = rows[index].ID
 		}
-		result := tx.WithContext(ctx).Model(&imageModel{}).Where("id IN ?", ids).Updates(map[string]any{
+		result := claimable().Where("id IN ?", ids).Updates(map[string]any{
 			"cleanup_claim_token":      token,
 			"cleanup_claim_expires_at": claimExpiresAt,
 		})
 		if result.Error != nil {
 			return translateDatabase(result.Error)
 		}
-		if result.RowsAffected != int64(len(eligible)) {
+		if result.RowsAffected != int64(len(rows)) {
 			return internal(errors.New("图片清理候选领取数量不一致"))
 		}
-		rows = eligible
 		return nil
 	})
 	if err != nil {
@@ -121,12 +112,19 @@ func (repo *Repository) findCleanupClaimForUpdate(ctx context.Context, id Articl
 	return value, nil
 }
 
-// ReleaseCleanupClaim makes a failed Blob deletion eligible for a later pass.
-func (repo *Repository) ReleaseCleanupClaim(ctx context.Context, id ArticleImageID, token string) error {
-	return translateDatabase(repo.db.WithContext(ctx).Model(&imageModel{}).Where("id = ? AND cleanup_claim_token = ?", id.String(), token).Updates(map[string]any{
+// ReleaseCleanupClaim releases only the claim for the observed image state.
+func (repo *Repository) ReleaseCleanupClaim(ctx context.Context, id ArticleImageID, token string, expected ArticleImageStatus) error {
+	result := repo.db.WithContext(ctx).Model(&imageModel{}).Where("id = ? AND status = ? AND cleanup_claim_token = ?", id.String(), string(expected), token).Updates(map[string]any{
 		"cleanup_claim_token":      nil,
 		"cleanup_claim_expires_at": nil,
-	}).Error)
+	})
+	if result.Error != nil {
+		return translateDatabase(result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return errCleanupClaimNotFound
+	}
+	return nil
 }
 
 // DeleteClaimedMetadata removes metadata after the external Blob deletion succeeds.

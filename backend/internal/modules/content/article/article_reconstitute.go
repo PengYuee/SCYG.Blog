@@ -1,10 +1,16 @@
 package article
 
-import "time"
+import (
+	"time"
+
+	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content"
+)
 
 // ArticleState 包含仅供内部适配器使用的可信持久化状态。
 type ArticleState struct {
-	ID            ArticleID
+	ID ArticleID
+	// AuthorID is the immutable local creator recorded at insertion.
+	AuthorID      content.AuthorID
 	ArticleTypeID ArticleTypeID
 	Title         Title
 	Slug          Slug
@@ -20,7 +26,7 @@ type ArticleState struct {
 
 // ReconstituteArticle 通过领域不变量恢复持久化聚合。
 func ReconstituteArticle(state ArticleState) (*Article, error) {
-	if err := validateDraft(ArticleDraft{ID: state.ID, ArticleTypeID: state.ArticleTypeID, Title: state.Title, Slug: state.Slug, Digest: state.Digest, Content: state.Content, TagIDs: state.TagIDs}); err != nil {
+	if err := validateDraft(ArticleDraft{ID: state.ID, AuthorID: state.AuthorID, ArticleTypeID: state.ArticleTypeID, Title: state.Title, Slug: state.Slug, Digest: state.Digest, Content: state.Content, TagIDs: state.TagIDs}); err != nil {
 		return nil, err
 	}
 	tags, err := uniqueTags(state.TagIDs)
@@ -36,5 +42,5 @@ func ReconstituteArticle(state ArticleState) (*Article, error) {
 	if !state.DeletedAt.IsZero() && state.DeletedAt.Before(state.ModifiedAt) {
 		return nil, ErrTimeRegression
 	}
-	return &Article{id: state.ID, articleTypeID: state.ArticleTypeID, title: state.Title, slug: state.Slug, digest: state.Digest, content: state.Content, status: state.Status, tagIDs: tags, version: state.Version, createdAt: state.CreatedAt, modifiedAt: state.ModifiedAt, deletedAt: state.DeletedAt}, nil
+	return &Article{id: state.ID, authorID: state.AuthorID, articleTypeID: state.ArticleTypeID, title: state.Title, slug: state.Slug, digest: state.Digest, content: state.Content, status: state.Status, tagIDs: tags, version: state.Version, createdAt: state.CreatedAt, modifiedAt: state.ModifiedAt, deletedAt: state.DeletedAt}, nil
 }

@@ -23,7 +23,7 @@ async function copy(text: string): Promise<void> {
       <p v-if="search.data.articles.length === 0">本次未返回文章引用。</p>
       <article v-for="article in search.data.articles" :key="article.article_id" class="ai-reference">
         <template v-if="!anonymous || article.visibility === 'published'">
-          <RouterLink :to="article.visibility === 'published' ? `/articles/${article.article_id}` : `/author/articles/${article.article_id}/edit`">{{ article.title }}</RouterLink>
+          <RouterLink :to="anonymous ? `/articles/${article.article_id}` : `/author/articles/${article.article_id}`">{{ article.title }}</RouterLink>
           <p v-if="!anonymous">{{ article.visibility }} · #{{ article.article_id }}</p>
           <MarkdownRenderer :markdown="article.evidence" />
         </template>
@@ -36,7 +36,7 @@ async function copy(text: string): Promise<void> {
       <h3>大纲</h3><MarkdownRenderer :markdown="write.data.outline" /><button type="button" @click="copy(write.data.outline)">复制大纲</button>
       <h3>正文</h3><MarkdownRenderer :markdown="write.data.markdown" /><button type="button" @click="copy(write.data.markdown)">复制正文</button>
       <p v-if="write.data.source_article_ids.length === 0">未使用站内参考。</p>
-      <p v-else>来源文章：<RouterLink v-for="id in write.data.source_article_ids" :key="id" :to="`/author/articles/${id}/edit`" class="mr-4">#{{ id }}</RouterLink></p>
+      <p v-else>来源文章：<RouterLink v-for="id in write.data.source_article_ids" :key="id" :to="`/author/articles/${id}`" class="mr-4">#{{ id }}</RouterLink></p>
     </template>
     <template v-if="polish?.success">
       <p>仅展示润色结果，不会修改原文章。</p>
@@ -46,7 +46,7 @@ async function copy(text: string): Promise<void> {
     <template v-if="chat?.success">
       <MarkdownRenderer :markdown="chat.data.response" />
       <p v-if="chat.data.source_article_ids.length === 0">未使用站内参考。</p>
-      <p v-else>来源：<RouterLink v-for="id in chat.data.source_article_ids" :key="id" :to="`/author/articles/${id}/edit`" class="mr-4">#{{ id }}</RouterLink></p>
+      <p v-else>来源：<RouterLink v-for="id in chat.data.source_article_ids" :key="id" :to="`/author/articles/${id}`" class="mr-4">#{{ id }}</RouterLink></p>
     </template>
     <p role="status" aria-live="polite">{{ copyMessage }}</p>
   </section>

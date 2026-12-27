@@ -11,6 +11,8 @@ import (
 	blogv1 "github.com/PengYuee/SCYG.Blog/backend/internal/generated/proto/scyg/blog/v1"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/article"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/taxonomy"
+	identityauth "github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/auth"
+	"github.com/PengYuee/SCYG.Blog/backend/internal/permissions"
 )
 
 func managementSort(value string) string {
@@ -89,7 +91,15 @@ func (server *Server) GetArticle(ctx context.Context, request *blogv1.GetArticle
 func (server *Server) readContext(ctx context.Context, subject string, scope agentv1.ContentScope) (context.Context, error) {
 	switch scope {
 	case agentv1.ContentScope_CONTENT_SCOPE_AUTHOR:
-		return server.businessContext(ctx, subject)
+		id, err := server.businessUserID(ctx, subject)
+		if err != nil {
+			return nil, err
+		}
+		// 受信任的 Agent 沿用任务接纳时冻结的作者范围，只委托管理文章读取。
+		return identityauth.WithPrincipal(ctx, identityauth.Principal{
+			UserID:      id,
+			Permissions: []string{permissions.ArticleRead},
+		}), nil
 	case agentv1.ContentScope_CONTENT_SCOPE_PUBLIC:
 		return publicContext(ctx, subject)
 	case agentv1.ContentScope_CONTENT_SCOPE_UNSPECIFIED:

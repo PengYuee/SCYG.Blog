@@ -83,7 +83,7 @@ func recovery(logger *slog.Logger) gin.HandlerFunc {
 				}
 				panic(http.ErrAbortHandler)
 			}
-			if err := transaction.commit(); err != nil {
+			if err := transaction.finish(); err != nil {
 				logger.LogAttrs(ctx.Request.Context(), slog.LevelError, "http.response_commit_failed", observability.Error(err))
 			}
 		}()

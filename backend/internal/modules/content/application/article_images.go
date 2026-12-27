@@ -12,9 +12,6 @@ import (
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/image"
 )
 
-// ActionCommitArticleImages authorizes replacing article image references.
-const ActionCommitArticleImages content.Action = "content.article_images.commit"
-
 // Dependencies supplies the collaborators required by the workflow.
 type Dependencies struct {
 	DB            *gorm.DB
@@ -54,16 +51,14 @@ func NewArticleImages(dependencies Dependencies) (*ArticleImages, error) {
 
 // PreparedCreate holds validated input and Blob-checked references before a write transaction.
 type PreparedCreate struct {
-	input         article.Create
-	references    image.PreparedReferences
-	hasReferences bool
+	input      article.Create
+	references image.PreparedReferences
 }
 
-// PreparedPatch holds one version-checked preview and its Blob-checked references.
+// PreparedPatch binds a reference change to the article version it was derived from.
 type PreparedPatch struct {
-	preview       article.PatchPreview
-	references    image.PreparedReferences
-	hasReferences bool
+	preview    article.PatchPreview
+	references image.PreparedReferences
 }
 
 // PrepareCreate validates and authorizes creation without opening a write transaction.
@@ -84,15 +79,11 @@ func (workflow *ArticleImages) PrepareCreate(ctx context.Context, input article.
 	if err != nil {
 		return PreparedCreate{}, validation(err)
 	}
-	references, err := image.ParseReferenceKeys(keys)
+	references, err := workflow.images.PrepareReferences(nil, keys)
 	if err != nil {
 		return PreparedCreate{}, stable(err)
 	}
-	prepared, err := workflow.prepare(ctx, 0, references)
-	if err != nil {
-		return PreparedCreate{}, err
-	}
-	return PreparedCreate{input: input, references: prepared, hasReferences: !references.Empty()}, nil
+	return PreparedCreate{input: input, references: references}, nil
 }
 
 // Create prepares images outside the atomic article/reference write.
@@ -124,22 +115,22 @@ func (workflow *ArticleImages) CreateInTx(ctx context.Context, tx *gorm.DB, prep
 			return article.Result{}, permission()
 		}
 	}
-	if prepared.hasReferences {
-		if err := workflow.authorizer.Authorize(ctx, ActionCommitArticleImages, content.Resource{Kind: "article"}); err != nil {
-			return article.Result{}, permission()
-		}
+	// Attribution comes from the authenticated writer, even without images.
+	author, err := workflow.currentAuthor.CurrentAuthor(ctx)
+	if err != nil {
+		return article.Result{}, permission()
 	}
-	out, err := workflow.articles.CreateInTx(ctx, tx, prepared.input)
+	out, err := workflow.articles.CreateInTx(ctx, tx, prepared.input, author)
 	if err != nil {
 		return article.Result{}, stable(err)
 	}
-	if prepared.hasReferences {
-		err = workflow.images.ReplaceReferencesInTx(ctx, tx, out.ID, prepared.references, workflow.clock.Now().UTC())
+	if prepared.references.Changed() {
+		err = workflow.images.ReplaceReferencesInTx(ctx, tx, out.ID, prepared.references, workflow.clock)
 	}
 	return out, stable(err)
 }
 
-// PreparePatch previews the patch and loads images before opening the write transaction.
+// PreparePatch checks only newly referenced Blobs before opening the write transaction.
 func (workflow *ArticleImages) PreparePatch(ctx context.Context, input article.Patch) (PreparedPatch, error) {
 	if err := workflow.articles.ValidatePatch(input); err != nil {
 		return PreparedPatch{}, err
@@ -151,15 +142,14 @@ func (workflow *ArticleImages) PreparePatch(ctx context.Context, input article.P
 	if err != nil {
 		return PreparedPatch{}, stable(err)
 	}
-	references, err := image.ParseReferenceKeys(preview.Keys)
+	if len(preview.PreviousKeys) == 0 && len(preview.Keys) == 0 {
+		return PreparedPatch{preview: preview}, nil
+	}
+	references, err := workflow.images.PrepareReferences(preview.PreviousKeys, preview.Keys)
 	if err != nil {
 		return PreparedPatch{}, stable(err)
 	}
-	prepared, err := workflow.prepare(ctx, input.ID, references)
-	if err != nil {
-		return PreparedPatch{}, err
-	}
-	return PreparedPatch{preview: preview, references: prepared, hasReferences: !references.Empty()}, nil
+	return PreparedPatch{preview: preview, references: references}, nil
 }
 
 // Patch prepares once and atomically persists the preview and references.
@@ -189,31 +179,14 @@ func (workflow *ArticleImages) PatchInTx(ctx context.Context, tx *gorm.DB, prepa
 	if err := workflow.authorizer.Authorize(ctx, article.ActionReviseArticle, content.Resource{Kind: "article", ID: prepared.preview.Article.ID().Int64()}); err != nil {
 		return article.Result{}, permission()
 	}
-	if prepared.hasReferences {
-		if err := workflow.authorizer.Authorize(ctx, ActionCommitArticleImages, content.Resource{Kind: "article", ID: prepared.preview.Article.ID().Int64()}); err != nil {
-			return article.Result{}, permission()
-		}
-	}
 	out, err := workflow.articles.SavePatchPreviewInTx(ctx, tx, prepared.preview)
 	if err != nil {
 		return article.Result{}, stable(err)
 	}
-	err = workflow.images.ReplaceReferencesInTx(ctx, tx, out.ID, prepared.references, workflow.clock.Now().UTC())
+	if prepared.references.Changed() {
+		err = workflow.images.ReplaceReferencesInTx(ctx, tx, out.ID, prepared.references, workflow.clock)
+	}
 	return out, stable(err)
-}
-
-func (workflow *ArticleImages) prepare(ctx context.Context, articleID int64, keys image.ReferenceKeys) (image.PreparedReferences, error) {
-	if keys.Empty() {
-		return image.PreparedReferences{}, nil
-	}
-	if err := workflow.authorizer.Authorize(ctx, ActionCommitArticleImages, content.Resource{Kind: "article", ID: articleID}); err != nil {
-		return image.PreparedReferences{}, permission()
-	}
-	author, err := workflow.currentAuthor.CurrentAuthor(ctx)
-	if err != nil {
-		return image.PreparedReferences{}, permission()
-	}
-	return workflow.images.PrepareReferences(ctx, author, keys)
 }
 
 // Error is the stable application-layer error envelope.

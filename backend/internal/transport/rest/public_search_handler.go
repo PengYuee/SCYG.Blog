@@ -71,7 +71,7 @@ func (h agentHandler) publicSession(ctx *gin.Context) {
 
 func (h agentHandler) publicSearch(ctx *gin.Context) {
 	if agentScope(ctx) != pb.ContentScope_CONTENT_SCOPE_PUBLIC {
-		abortAuthentication(ctx, "需要公共搜索凭证")
+		authProblem(ctx, http.StatusUnauthorized, "需要公共搜索凭证")
 		return
 	}
 	key := agentKey(ctx)

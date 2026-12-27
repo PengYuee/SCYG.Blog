@@ -1,13 +1,18 @@
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils"
 import { createPinia } from "pinia"
-import { createMemoryHistory, createRouter } from "vue-router"
+import { createMemoryHistory, createRouter, RouterView } from "vue-router"
+import { computed } from "vue"
+import { Permission } from "@/generated/permissions"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import ArticleEditorView from "@/views/author/ArticleEditorView.vue"
 import TaxonomyView from "@/views/author/TaxonomyView.vue"
 import RichMarkdownEditor from "@/components/editor/RichMarkdownEditor.vue"
 import type { AuthorRuntime } from "@/services/author-runtime"
-import { createFakeAuthorRuntime } from "../fixtures/fake-author"
-import type { AuthorArticleType } from "@/services/author-contracts"
+import { createFakeAuthorRuntime, createFakeSession } from "../fixtures/fake-author"
+import type { AuthorArticleType, UploadedArticleImage } from "@/services/author-contracts"
+import AuthorLayout from "@/layouts/AuthorLayout.vue"
+import { authSessionKey, type AuthSessionController } from "@/services/auth-session"
+import { useUiStore } from "@/stores/ui"
 import { HttpRequestError } from "@/request/http-error"
 import { ImageUploadError } from "@/services/image-lifecycle"
 
@@ -268,6 +273,49 @@ describe("T11 author views", () => {
     wrapper.unmount(); await flushPromises()
     // Then: commit 只清除本地 pending，卸载不再删除已提交图片。
     expect(deleteImage).not.toHaveBeenCalled()
+  })
+
+  it("上传时阻止退出，上传完成后先取消未保存图片，不等待取消响应就退出", async () => {
+    const runtime = createFakeAuthorRuntime()
+    const upload = Promise.withResolvers<UploadedArticleImage>()
+    const cancel = Promise.withResolvers<boolean>()
+    vi.spyOn(runtime.articles, "uploadImage").mockReturnValueOnce(upload.promise)
+    const deleteImage = vi.spyOn(runtime.articles, "deleteImage").mockReturnValueOnce(cancel.promise)
+    const session = { ...createFakeSession(), permissions: [Permission.ArticleCreate] }
+    const logout = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    const auth: Pick<AuthSessionController, "currentState" | "logout" | "suspended"> = {
+      currentState: () => ({ kind: "authenticated", session }), logout, suspended: computed(() => false),
+    }
+    const pinia = createPinia()
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/", component: {} }, {
+        path: "/author", component: AuthorLayout, meta: { authorOnly: true },
+        children: [{ path: "articles/new", component: ArticleEditorView, meta: { access: "create" }, props: { runtime } }],
+      }],
+    })
+    await router.push("/author/articles/new")
+    const wrapper = mount(RouterView, { global: { plugins: [pinia, router], provide: { [authSessionKey]: auth } } })
+    await flushPromises()
+    await wrapper.get("[data-testid='upload-image']").trigger("click")
+    const exit = wrapper.get("nav button")
+    await exit.trigger("click")
+    expect(logout).not.toHaveBeenCalled()
+    expect(deleteImage).not.toHaveBeenCalled()
+    const ui = useUiStore(pinia)
+    expect(ui.toasts).toMatchObject([{ tone: "warning", title: "暂时无法退出" }])
+    ui.toasts.forEach(toast => ui.dismissToast(toast.id))
+
+    const id = "a".repeat(32)
+    upload.resolve({ id, url: "https://blog.test/images/upload.png", expiresAt: "2099-01-01T00:00:00Z" })
+    await flushPromises()
+    await exit.trigger("click")
+    expect(deleteImage).toHaveBeenCalledWith(id)
+    expect(deleteImage).toHaveBeenCalledBefore(logout)
+    expect(logout).toHaveBeenCalledOnce()
+    cancel.resolve(true)
+    await flushPromises()
+    expect(deleteImage).toHaveBeenCalledOnce()
   })
 
   it("cancels a pending image by id when the editor unmounts", async () => {

@@ -28,8 +28,8 @@ func Test_ArticleImageMigration_contains_required_schema_contract(t *testing.T) 
 			t.Fatalf("迁移缺少 %q", fragment)
 		}
 	}
-	if CurrentVersion != 6 {
-		t.Fatalf("期望迁移版本 6，实际 %d", CurrentVersion)
+	if CurrentVersion != 7 {
+		t.Fatalf("期望迁移版本 7，实际 %d", CurrentVersion)
 	}
 }
 
@@ -46,7 +46,8 @@ func Test_ArticleImageCleanupClaimMigration_contains_claim_contract(t *testing.T
 	}
 }
 
-func Test_UserMigration_contains_default_account_contract(t *testing.T) {
+// Test_UserMigration_creates_empty_users 保留第 4 版表结构但不再预置密码账号。
+func Test_UserMigration_creates_empty_users(t *testing.T) {
 	source, err := fs.ReadFile(Files(), "000004_users.up.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -61,17 +62,16 @@ func Test_UserMigration_contains_default_account_contract(t *testing.T) {
 		"users_username_check",
 		"users_password_hash_check",
 		"users_username_idx",
-		"00000000000000000000000000000001",
-		"admin",
-		"$2a$10$RLOUsCJG.Ntj2lqIfL9JbuXrJjrifIl45KecRH8fQZ3pHDOgFYIva",
-		"ON CONFLICT (username) DO NOTHING",
 	} {
 		if !strings.Contains(sql, fragment) {
 			t.Fatalf("用户迁移缺少 %q", fragment)
 		}
 	}
-	if CurrentVersion != 6 {
-		t.Fatalf("期望迁移版本 6，实际 %d", CurrentVersion)
+	if strings.Contains(strings.ToUpper(sql), "INSERT INTO") {
+		t.Fatal("初始用户表不得插入默认账号")
+	}
+	if CurrentVersion != 7 {
+		t.Fatalf("期望迁移版本 7，实际 %d", CurrentVersion)
 	}
 
 	down, err := fs.ReadFile(Files(), "000004_users.down.sql")

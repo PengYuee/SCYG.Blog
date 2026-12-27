@@ -61,8 +61,8 @@ func (service *Service) ValidatePatch(input Patch) error {
 	return nil
 }
 
-// Create authorizes and persists a new article.
-func (service *Service) Create(ctx context.Context, input Create) (Result, error) {
+// Create authorizes and persists an article attributed to the authenticated author.
+func (service *Service) Create(ctx context.Context, input Create, author content.AuthorID) (Result, error) {
 	status, err := service.ValidateCreate(input)
 	if err != nil {
 		return Result{}, err
@@ -77,7 +77,7 @@ func (service *Service) Create(ctx context.Context, input Create) (Result, error
 	}
 	var result Result
 	err = service.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		value, err := service.CreateInTx(ctx, tx, input)
+		value, err := service.CreateInTx(ctx, tx, input, author)
 		if err == nil {
 			result = value
 		}
@@ -89,10 +89,13 @@ func (service *Service) Create(ctx context.Context, input Create) (Result, error
 	return result, stable(err)
 }
 
-// CreateInTx creates an article using the caller-owned transaction.
-func (service *Service) CreateInTx(ctx context.Context, db *gorm.DB, input Create) (Result, error) {
+// CreateInTx takes the server-resolved author separately from editable fields.
+func (service *Service) CreateInTx(ctx context.Context, db *gorm.DB, input Create, author content.AuthorID) (Result, error) {
 	if db == nil {
 		return Result{}, internal(errors.New("article transaction is nil"))
+	}
+	if author.String() == "" {
+		return Result{}, permission()
 	}
 	status, err := parseCreationStatus(input.Status)
 	if err != nil {
@@ -108,6 +111,7 @@ func (service *Service) CreateInTx(ctx context.Context, db *gorm.DB, input Creat
 		return Result{}, err
 	}
 	draft.ID = id
+	draft.AuthorID = author
 	value, err := NewArticle(draft, status, service.clock)
 	if err != nil {
 		return Result{}, err
@@ -129,14 +133,22 @@ func (service *Service) PreviewPatch(ctx context.Context, input Patch) (PatchPre
 	if err != nil {
 		return PatchPreview{}, err
 	}
+	before := value.Content()
 	if err := applyPatch(value, version, input, service.clock); err != nil {
 		return PatchPreview{}, err
+	}
+	if before == value.Content() {
+		return PatchPreview{Article: value}, nil
 	}
 	keys, err := ManagedImageReferences(value.Content().String())
 	if err != nil {
 		return PatchPreview{}, validation(err)
 	}
-	return PatchPreview{Article: value, Keys: keys}, nil
+	previous, err := ManagedImageReferences(before.String())
+	if err != nil {
+		return PatchPreview{}, validation(err)
+	}
+	return PatchPreview{Article: value, PreviousKeys: previous, Keys: keys}, nil
 }
 
 // Revise replaces editable article fields after version and authorization checks.

@@ -27,32 +27,29 @@
 
 ## 首次启动
 
-在 `frontend/` 目录执行：
+在 `frontend/` 目录安装依赖：
 
 ```powershell
 pnpm install
-pnpm dev
 ```
 
-`public/config.json` 的 `serverUrl` 默认指向 APISIX（`http://127.0.0.1:8080`）。本机 Blog 改用 `8082` 后，前端仍保留 `8080`，这样已有正文中的绝对图片地址也能继续访问。切换环境时填写目标网关的公开地址，不填容器服务名。配置在应用挂载前加载，不需要把地址编译进 TypeScript。
+回到仓库根目录，按[本机同源 HTTPS](../../infrastructure/apisix.md#本机同源-https)启动前端和 APISIX，从网关访问页面。应用挂载前加载 `public/config.json`，不用把地址编译进 TypeScript。
 
 配置必须是严格 JSON 对象：
 
 ```json
 {
-  "serverUrl": "https://api.example.test"
+  "serverUrl": "/"
 }
 ```
 
-`serverUrl` 只接受 HTTP(S) URL。获取失败、非 2xx、JSON 无效或字段错误都会阻止应用挂载。
+`serverUrl` 只接受 `/` 或本站根地址，仅开发模式允许 HTTP。获取失败、非 2xx、JSON 无效或字段错误都会阻止应用挂载。
 
 ## 开发作者界面
 
-作者界面使用后端真实认证，不需要 Vite 环境开关。开始联调前：
+写作台入口 `/author` 按[实际权限](../../requirements/iam.md#业务权限清单)选择文章管理、新建文章或字典维护。没有可访问页面时回首页。`/admin` 仍为占位页面。
 
-1. 确认通过 `serverUrl` 能访问 `/api/v1/articles`，且网关上游是本次联调的 Blog。
-2. 在后端数据库准备可登录的活动用户；前端不内置用户名或密码。
-3. 打开 `/login`，成功后返回原作者地址或默认写作台。
+联调登录时先确认本站 `/api/v1/articles` 可访问，再从 `/login` 或目标作者页前往 IAM。登录成功后回到有权访问的原页面，否则回首页。刷新时通过 `/api/v1/auth/me` 恢复会话，无需在 Blog 数据库创建密码账号。
 
 登录、恢复、失效与退出的业务规则由[登录与会话模块](../../modules/authentication.md)维护；本指南只说明联调前置与开发入口。认证实现使用统一会话控制器和请求认证策略，不在页面建立第二套规则。
 
@@ -181,8 +178,8 @@ AI 的适配器、生命周期、控件及结果边界见[前端实现映射](ai
 | `pnpm test:component` | `tests/component/**/*.test.ts`，jsdom 环境 | 默认使用测试替身或注入依赖 |
 | `pnpm build` | 类型检查并生成 `dist/` 生产产物 | 无后端 |
 | `pnpm check` | 在临时目录重新生成 API 类型与 Zod Schema，按字节检查当前工作区无漂移，再执行规范检查、类型检查、单元测试、组件测试和生产构建 | 无后端、无浏览器 |
-| `pnpm test:e2e` | Playwright 开发验收桌面视口，自动启动 development Vite server，排除 `tests/e2e/t13` | 本地 Microsoft Edge |
-| `pnpm test:e2e:production` | `tests/e2e/t13` 对预构建产物执行生产验收 | 先执行 `pnpm build`；本地 Microsoft Edge |
+| `pnpm test:e2e` | 自动构建并预览桌面测试页面，排除 `tests/e2e/t13` | 本地 Microsoft Edge |
+| `pnpm test:e2e:production` | 自动构建生产产物并执行 `tests/e2e/t13` 验收 | 本地 Microsoft Edge |
 | `pnpm test:coverage` | Vitest V8 覆盖率报告 | 无浏览器 |
 
 日常完整静态门禁：
@@ -191,36 +188,39 @@ AI 的适配器、生命周期、控件及结果边界见[前端实现映射](ai
 pnpm check
 ```
 
-涉及真实浏览器行为时再执行：
+涉及真实浏览器行为时使用本机 Edge。先按[同源 HTTPS 说明](../../infrastructure/apisix.md#本机同源-https)准备受信任的 `blog.localhost` 证书，将 `BLOG_TLS_DIR` 指向证书目录。浏览器测试单独占用 `https://blog.localhost:4173`，不复用已启动的网关或开发服务器。
 
 ```powershell
+$env:CI = ""
 pnpm test:e2e
 ```
 
-生产产物验收顺序：
+普通套件将应用、T6 和 T8 展示页及作者测试页构建到 `.vite/e2e/`，不读写生产目录 `dist/`。静态预览不加载 Vite 开发客户端，避免热更新连接干扰浏览器错误断言。`pnpm dev` 仍使用开发服务器。
+
+生产产物验收：
 
 ```powershell
-pnpm build
+$env:CI = ""
 pnpm test:e2e:production
 ```
 
-生产认证验收位于 `tests/e2e/t13/auth-session.spec.ts`，覆盖登录成功与失败、深链返回、Bearer 注入、刷新恢复、本地退出和会话过期；受保护请求返回 `401` 后清除会话，下一次作者导航重新要求登录。共享读取 fixture 自动安装意外非 GET 请求阻断器；专用登录 mock 仅接受 POST，分类 `401` mock 仅接受 GET，其他方法交回阻断器。接口响应使用受控 fixture，不能替代活动用户对真实后端的文章保存与图片上传联调。
+`pnpm test:e2e:production` 自带生产构建。`tests/e2e/t13/auth-session.spec.ts` 使用受控接口模拟 IAM 登录后的落地、本站 Cookie 会话和退出导航，不代替真实 IAM 的换码、撤权及单点退出验证。真实环境检查见[发布验证](operations.md#发布验证)。
 
-AI 确定性 Edge 场景位于 `tests/e2e/ai-workflows.spec.ts`，验证独立匿名身份、主题及三类写作回应。这些隔离 fixture 不替代浏览器经 APISIX、Blog 和 Agent 调用真实 Provider 的验收。真实验收还须观察实际 Run、SSE、模型结果、待交互响应、取消与账号隔离，并回归文章、草稿、图片和分类标签。
+AI 确定性 Edge 场景位于 `tests/e2e/ai-workflows.spec.ts`。[开发作者宿主](../../../frontend/tests/e2e/author/entry.ts)先恢复夹具会话，再安装正式路由和守卫，验证写作回应、字典和图片等业务交互。正式应用的并发会话恢复、登录回跳和不同权限的深链行为由 T13 单独验证。两者都不能替代真实 IAM 登录或经 APISIX、Blog 和 Agent 调用真实 Provider 的联合验收。
 
 ## 常见失败
 
 ### 页面只显示运行时配置错误
 
-检查浏览器 Network 中 `/config.json` 的状态、响应是否为 JSON，以及 `serverUrl` 是否为 HTTP(S) URL。配置加载有 10 秒超时。
+检查浏览器 Network 中 `/config.json` 的状态、JSON 和[本站根地址约束](operations.md#运行时配置契约)。配置加载有 10 秒超时。
 
 ### 公共页面请求失败
 
-先在浏览器 Network 中核对请求是否发往 `serverUrl`，再按[网关排障步骤](../../infrastructure/apisix.md#检查与排障)检查 APISIX 与 Blog 的连通性。若预检被拒绝，核对 Blog 允许的前端来源，不在网关重复配置 CORS。
+先在浏览器 Network 中核对请求是否与页面同源，再按[网关排障步骤](../../infrastructure/apisix.md#检查与排障)检查 APISIX 与 Blog 的连通性。
 
-### 作者地址跳回登录页
+### 作者地址跳回首页
 
-确认浏览器中存在未过期会话，且登录响应符合 OpenAPI `LoginResponse`。若受保护请求返回 `401`，前端会清除会话，用户需要重新登录。
+先查看本站 `me` 响应中的登录状态与权限，再对照[页面访问条件](../../../frontend/src/services/author-access.ts)。已登录但缺少目标页权限时，[路由守卫](../../../frontend/src/router/guards.ts)返回首页，不要求重新登录。
 
 ### E2E 无法启动浏览器
 

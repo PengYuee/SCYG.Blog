@@ -20,7 +20,7 @@ func Test_ContentREST_create_draft_response_satisfies_article_contract_without_p
 	item.ArticleTypeName, item.ArticleTypeImage = "Draft category", &image
 	service := &testService{allowWrites: true, article: item}
 	router := routerForService(t, service)
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/manage/articles", strings.NewReader(`{"articleTypeId":2,"title":"Draft","slug":"draft","digest":"Draft summary","content":"# Draft\n\nBody","tagIds":[1],"status":1}`))
+	request := contentRequest(http.MethodPost, "/api/v1/manage/articles", strings.NewReader(`{"articleTypeId":2,"title":"Draft","slug":"draft","digest":"Draft summary","content":"# Draft\n\nBody","tagIds":[1],"status":1}`))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 
@@ -49,7 +49,7 @@ func Test_ContentREST_rejects_article_with_invalid_category_summary(t *testing.T
 	router := routerForService(t, service)
 	response := httptest.NewRecorder()
 
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/manage/articles/1", nil))
+	router.ServeHTTP(response, contentRequest(http.MethodGet, "/api/v1/manage/articles/1", nil))
 
 	if response.Code != http.StatusInternalServerError || strings.Contains(response.Body.String(), `"articleType"`) {
 		t.Fatalf("invalid category leaked: status/body = %d/%s", response.Code, response.Body.String())
@@ -67,7 +67,7 @@ func Test_ContentREST_invalid_article_category_returns_safe_500(t *testing.T) {
 			}
 			response := httptest.NewRecorder()
 
-			routerForService(t, service).ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+			routerForService(t, service).ServeHTTP(response, contentRequest(http.MethodGet, path, nil))
 
 			if response.Code != http.StatusInternalServerError || response.Header().Get("Content-Type") != "application/problem+json" {
 				t.Fatalf("status/type/body = %d/%s/%s", response.Code, response.Header().Get("Content-Type"), response.Body.String())

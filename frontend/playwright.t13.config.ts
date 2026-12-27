@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test"
+import { blogOrigin, httpsServer } from "./tests/e2e/https"
 
 /** T13 要求的三个精确桌面视口。 */
 const desktopViewports = [
@@ -20,7 +21,7 @@ export default defineConfig({
   reporter: [["list"], ["html", { open: "never", outputFolder: "../.omo/evidence/zfy-blog-vue3-desktop-redesign/t13/report" }]],
   outputDir: "../.omo/evidence/zfy-blog-vue3-desktop-redesign/t13/test-results",
   use: {
-    baseURL: "http://127.0.0.1:4173",
+    baseURL: blogOrigin,
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
     ...browserUse,
@@ -29,10 +30,5 @@ export default defineConfig({
     name: `${browserName}-${name}`,
     use: { viewport: { width, height } },
   })),
-  webServer: {
-    command: "pnpm preview --host 127.0.0.1 --port 4173 --strictPort",
-    url: "http://127.0.0.1:4173/",
-    reuseExistingServer: false,
-    timeout: 60_000,
-  },
+  webServer: httpsServer("preview"),
 })

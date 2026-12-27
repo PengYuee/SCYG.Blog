@@ -202,3 +202,69 @@ func TestCleanup_Postgres_releasesClaimWhenBlobDeleteFails(t *testing.T) {
 		t.Fatalf("image metadata count after retry = %d, want 0", count)
 	}
 }
+
+func TestCleanup_Postgres_reclaimedImageRejectsStaleReleaseAndCompensation(t *testing.T) {
+	fixture := openCleanupIntegrationFixture(t)
+	insertExpiredCleanupImage(t, fixture, "0123456789abcdef0123456789abcdef", string(ArticleImageStatusPending))
+	repo := &Repository{db: fixture.db.GORM()}
+	ctx := t.Context()
+	claim := func(now time.Time) cleanupCandidate {
+		t.Helper()
+		candidates, err := repo.ClaimExpiredPending(ctx, fixture.now, now, 1)
+		if err != nil || len(candidates) != 1 {
+			t.Fatalf("claimed %d images at %v, want 1: %v", len(candidates), now, err)
+		}
+		return candidates[0]
+	}
+	first := claim(fixture.now)
+	id := first.value.Metadata().ID
+	if err := repo.DeleteMetadata(ctx, id); !errors.Is(err, ErrConflict) {
+		t.Fatalf("compensating claimed upload: got %v, want conflict", err)
+	}
+	expiry := fixture.now.Add(time.Hour)
+	if early, err := repo.ClaimExpiredPending(ctx, fixture.now, expiry.Add(-time.Second), 1); err != nil || len(early) != 0 {
+		t.Fatalf("claimed %d images before lease expiry, want 0: %v", len(early), err)
+	}
+	renewed := claim(expiry)
+	if err := repo.ReleaseCleanupClaim(ctx, id, first.token, ArticleImageStatusPending); !errors.Is(err, errCleanupClaimNotFound) {
+		t.Fatalf("releasing superseded claim: got %v, want claim not found", err)
+	}
+	if err := repo.ReleaseCleanupClaim(ctx, id, renewed.token, ArticleImageStatusPending); err != nil {
+		t.Fatalf("releasing current claim: %v", err)
+	}
+	if err := repo.DeleteMetadata(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Find(ctx, id); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("lookup after compensation: got %v, want not found", err)
+	}
+	if err := repo.DeleteMetadata(ctx, id); err != nil {
+		t.Fatalf("repeated compensation: %v", err)
+	}
+}
+
+func TestImageRepository_Postgres_rejectsStaleLifecycleWrite(t *testing.T) {
+	fixture := openCleanupIntegrationFixture(t)
+	rawID := "0123456789abcdef0123456789abcdef"
+	insertExpiredCleanupImage(t, fixture, rawID, string(ArticleImageStatusPending))
+	repo := &Repository{db: fixture.db.GORM()}
+	ctx := t.Context()
+	id, err := NewArticleImageID(rawID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := repo.Find(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := value.Status()
+	if err := value.CancelWithGrace(fixture.now, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateLifecycle(ctx, value, previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateLifecycle(ctx, value, previous); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("replaying transition from stale pending status: got %v, want not found", err)
+	}
+}

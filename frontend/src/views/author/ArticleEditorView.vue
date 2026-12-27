@@ -17,5 +17,5 @@ watch(() => route.params["id"], (next, previous) => {
 </script>
 
 <template>
-  <ArticleEditorSession :key="sessionKey" :runtime="runtime" @created="createdId = $event" />
+  <ArticleEditorSession :key="sessionKey" :runtime="runtime" @created="createdId = $event" @new-draft="sessionKey++" />
 </template>

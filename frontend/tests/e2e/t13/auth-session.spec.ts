@@ -1,192 +1,246 @@
 import { expect, test, type Page } from "@playwright/test"
-import type { LoginResponse, Problem } from "../../../src/request/generated"
+import { Permission } from "../../../src/generated/permissions"
+import type { AuthSession } from "../../../src/request/generated"
+import { blogOrigin } from "../https"
+import { expectSessionRequest, iamLogout, installLogout, logoutPath, mePath, reader, rejectSession, setSessionCookies, unauthorized } from "../session"
 import { installMutationRecorder, installReadFixtures } from "./fixtures/api-fixtures"
 import { expectExpectedHealth, expectHealthy, gotoReady, observePageHealth, waitForHeroBackground } from "./helpers/page-health"
 
 const sessionKey = "scyg.auth.session"
 const loginPath = "/api/v1/auth/login"
-const categoryPath = "/api/v1/manage/article-types"
-const tagPath = "/api/v1/manage/tags"
-const testUsername = "e2e-author"
-const testPassword = "e2e-password"
-
-function session(expiresAt = new Date(Date.now() + 3_600_000).toISOString()): LoginResponse {
-  return { accessToken: "opaque-e2e-access-token", tokenType: "Bearer", expiresAt }
-}
+const unavailable = /^Failed to load resource: the server responded with a status of 503 \(Service Unavailable\)$/
+const article = "/articles/101"
+const articleTitle = "在 Edge 中验证中文博客的完整阅读体验"
 
 async function storedSession(page: Page): Promise<string | null> {
   return page.evaluate((key) => localStorage.getItem(key), sessionKey)
 }
 
-async function submitLogin(page: Page): Promise<void> {
-  await page.getByLabel("用户名", { exact: true }).fill(testUsername)
-  await page.getByLabel("密码", { exact: true }).fill(testPassword)
-  await page.getByRole("button", { name: "登录", exact: true }).click()
-}
-
-async function installLogin(page: Page, response: LoginResponse): Promise<void> {
-  // 未显式配置的写请求一律拦截，测试不会触及真实后端数据。
-  await installMutationRecorder(page)
-  await installReadFixtures(page)
-  await page.route(`**${loginPath}`, async (route) => {
-    if (route.request().method() !== "POST") {
-      await route.fallback()
-      return
-    }
-    await route.fulfill({ status: 200, json: response })
+/** 只模拟服务端完成 IAM 往返后的落地结果，不让前端接触授权码或令牌。 */
+async function installLogin(page: Page, returnTo: string, error?: string, afterLogin: AuthSession = reader): Promise<void> {
+  await installReadFixtures(page, { session: null, afterLogin })
+  await page.route(url => url.pathname === loginPath, async route => {
+    const request = route.request()
+    expect(request.isNavigationRequest()).toBe(true)
+    expect(request.method()).toBe("GET")
+    expect(request.postData()).toBeNull()
+    expect(await request.headerValue("authorization")).toBeNull()
+    expect(request.url()).toBe(`${blogOrigin}${loginPath}?${new URLSearchParams({ returnTo })}`)
+    if (!error) await setSessionCookies(page)
+    await route.fulfill({ status: 303, headers: { Location: error ? `/login?error=${error}` : returnTo } })
   })
 }
 
-test("登录失败保留深链、显示后端错误并清空密码", async ({ page }) => {
-  const health = observePageHealth(page)
-  await installMutationRecorder(page)
-  await installReadFixtures(page)
-  const problem = { type: "/problems/unauthorized", title: "未认证", status: 401, detail: "用户名或密码错误", instance: loginPath, requestId: "e2e-auth-request", errors: {} } satisfies Problem
-  await page.route(`**${loginPath}`, async (route) => {
-    if (route.request().method() !== "POST") {
-      await route.fallback()
-      return
-    }
-    await route.fulfill({ status: 401, contentType: "application/problem+json", json: problem })
+for (const [error, message] of [
+  ["denied", "该账号未获准访问博客。"],
+  ["invalid", "登录请求无效或已过期，请重新登录。"],
+  ["exchange", "本次登录未完成，请重新发起登录。"],
+  ["unavailable", "登录服务暂不可用。"],
+] as const) {
+  test(`IAM 回调 ${error} 显示明确提示，不收集密码或保留凭据`, async ({ page }) => {
+    const health = observePageHealth(page)
+    const mutations = await installMutationRecorder(page)
+    await installLogin(page, "/", error)
+    await gotoReady(page, "/", page.locator("#hero-profile-name"))
+    await page.getByRole("link", { name: "登录", exact: true }).click()
+
+    await expect(page).toHaveURL(`/login?error=${error}`)
+    await expect(page.getByRole("alert")).toHaveText(message)
+    await expect(page.getByRole("link", { name: "前往 IAM 登录" })).toHaveAttribute("href", `${loginPath}?returnTo=%2F`)
+    await expect(page.locator('input[type="password"], input[name="username"]')).toHaveCount(0)
+    expect(await storedSession(page)).toBeNull()
+    expect(mutations.requests).toEqual([])
+    expectExpectedHealth(health, { consoleErrors: [unauthorized, unauthorized] })
   })
-  await gotoReady(page, "/author/taxonomy", page.getByRole("heading", { name: "作者登录", level: 1 }))
+}
 
-  const requestPromise = page.waitForRequest((request) => new URL(request.url()).pathname === loginPath && request.method() === "POST")
-  await submitLogin(page)
-  const request = await requestPromise
-
-  expect(request.postDataJSON()).toEqual({ username: testUsername, password: testPassword })
-  expect(request.headers()["authorization"]).toBeUndefined()
-  await expect(page.getByRole("alert")).toHaveText("用户名或密码错误")
-  await expect(page.getByLabel("密码", { exact: true })).toHaveValue("")
-  await expect(page.getByLabel("用户名", { exact: true })).toHaveValue(testUsername)
-  await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("redirect") === "/author/taxonomy")
-  expect(await storedSession(page)).toBeNull()
-  expectExpectedHealth(health, { consoleErrors: [/^Failed to load resource: the server responded with a status of 401 \(Unauthorized\)$/] })
+test("并行登录成功后另一页换码失败，保留当前会话且不要求重新登录", async ({ page }) => {
+  await installReadFixtures(page, { session: reader })
+  await gotoReady(page, "/login?error=exchange", page.getByText("当前已登录。", { exact: true }))
+  await expect(page.getByRole("alert")).toHaveText("本次登录未完成，原会话仍有效。")
+  await expect(page.getByRole("link", { name: "前往 IAM 登录" })).toHaveCount(0)
 })
 
-test("深链登录携带 Bearer，刷新恢复会话，退出后重新要求登录", async ({ page }) => {
+test("搜索深链登录后原地恢复，刷新使用本站会话，退出继续前往 IAM", async ({ page }) => {
   const health = observePageHealth(page)
-  const response = session()
-  await installLogin(page, response)
-  await gotoReady(page, "/author/taxonomy", page.getByRole("heading", { name: "作者登录", level: 1 }))
+  const returnTo = "/?q=Edge#home-results"
+  await installLogin(page, returnTo)
+  await installLogout(page)
+  const title = page.getByRole("heading", { name: "“Edge”的搜索结果", level: 2 })
+  await gotoReady(page, returnTo, title)
+  await page.getByRole("link", { name: "登录", exact: true }).click()
+  const profile = page.getByRole("link", { name: /测试读者.*个人设置/ })
+  await expect(profile).toHaveAttribute("href", reader.settingsUrl)
+  await expect(page).toHaveURL(returnTo)
+  await expect(title).toBeVisible()
+  await waitForHeroBackground(page)
+  expect(await storedSession(page)).toBeNull()
+  expect(await page.evaluate(() => document.cookie)).not.toContain("__Host-blog-session")
 
-  const categoryRequest = page.waitForRequest((request) => new URL(request.url()).pathname === categoryPath && request.method() === "GET")
-  const tagRequest = page.waitForRequest((request) => new URL(request.url()).pathname === tagPath && request.method() === "GET")
-  await submitLogin(page)
-  for (const request of await Promise.all([categoryRequest, tagRequest])) {
-    expect(request.headers()["authorization"]).toBe(`Bearer ${response.accessToken}`)
-  }
-  await expect(page).toHaveURL("/author/taxonomy")
-  await expect(page.getByRole("heading", { name: "文章分类", level: 2 })).toBeVisible()
-  await expect(page.getByText("Vue 3", { exact: true })).toBeVisible()
-  expect(JSON.parse((await storedSession(page)) ?? "null")).toEqual(response)
-
-  const restoredRequest = page.waitForRequest((request) => new URL(request.url()).pathname === categoryPath && request.method() === "GET")
+  const restoredRequest = page.waitForRequest(mePath)
   await page.reload({ waitUntil: "domcontentloaded" })
-  expect((await restoredRequest).headers()["authorization"]).toBe(`Bearer ${response.accessToken}`)
-  await expect(page.getByRole("heading", { name: "文章分类", level: 2 })).toBeVisible()
+  await expectSessionRequest(await restoredRequest)
+  await expect(profile).toBeVisible()
+  await expect(title).toBeVisible()
+  await waitForHeroBackground(page)
   await page.getByRole("button", { name: "退出登录", exact: true }).click()
+  await expect(page).toHaveURL(iamLogout)
+  await page.getByRole("link", { name: "返回博客" }).click()
   await expect(page).toHaveURL("/")
   await expect(page.locator("#hero-profile-name")).toBeVisible()
   await waitForHeroBackground(page)
+  await expect(page.getByRole("link", { name: "登录", exact: true })).toBeVisible()
+  await expect(profile).toHaveCount(0)
   expect(await storedSession(page)).toBeNull()
-
-  await gotoReady(page, "/author/articles/new", page.getByRole("heading", { name: "作者登录", level: 1 }))
-  await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("redirect") === "/author/articles/new")
-  expectHealthy(health)
+  expectExpectedHealth(health, { consoleErrors: [unauthorized, unauthorized] })
 })
 
-test("没有返回地址时登录进入可用的新建文章页面", async ({ page }) => {
+test("没有返回地址时统一登录回首页，普通账号没有写作入口", async ({ page }) => {
   const health = observePageHealth(page)
-  await installLogin(page, session())
-  await gotoReady(page, "/login", page.getByRole("heading", { name: "作者登录", level: 1 }))
-
-  await submitLogin(page)
-
-  await expect(page).toHaveURL("/author/articles/new")
-  await expect(page.getByRole("heading", { name: "新建文章", level: 1 })).toBeVisible()
-  await expect(page.getByTestId("save-article")).toBeEnabled()
-  expectHealthy(health)
+  await installLogin(page, "/")
+  await gotoReady(page, "/login", page.getByRole("heading", { name: "统一身份登录", level: 2 }))
+  await page.getByRole("link", { name: "前往 IAM 登录" }).click()
+  await expect(page).toHaveURL("/")
+  await expect(page.locator("#hero-profile-name")).toBeVisible()
+  await expect(page.getByRole("link", { name: /个人设置/ })).toHaveAttribute("href", reader.settingsUrl)
+  await expect(page.locator('a[href^="/author"], a[href^="/admin"]')).toHaveCount(0)
+  await expect(page.getByTestId("save-article")).toHaveCount(0)
+  expectExpectedHealth(health, { consoleErrors: [unauthorized] })
 })
 
-test("已过期的持久会话被清除且不读取作者数据", async ({ page }) => {
+const editPath = "/author/articles/101/edit"
+for (const allowed of [true, false]) {
+  test(`从编辑页登录后${allowed ? "有权返回原文" : "无权回首页并保留登录"}`, async ({ page }) => {
+    const health = observePageHealth(page)
+    const mutations = await installMutationRecorder(page)
+    const session = allowed ? { ...reader, permissions: [Permission.ArticleRead, Permission.ArticleEdit] } : reader
+    await installLogin(page, editPath, undefined, session)
+    const reads: string[] = []
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname
+      if (path.startsWith("/api/v1/manage/")) reads.push(path)
+    })
+    const login = page.getByRole("link", { name: "前往 IAM 登录" })
+    await gotoReady(page, editPath, login)
+    expect(reads).toEqual([])
+    await login.click()
+    if (allowed) {
+      await expect(page.getByTestId("article-title")).toHaveValue(articleTitle)
+      await expect(page).toHaveURL(editPath)
+      await expect(page.getByTestId("save-article")).toBeEnabled()
+      await expect(page.getByRole("link", { name: "分类与标签" })).toHaveCount(0)
+      expect(reads.sort()).toEqual(["/api/v1/manage/articles/101", "/api/v1/manage/options/article-types", "/api/v1/manage/options/tags"])
+    } else {
+      await expect(page).toHaveURL("/")
+      await expect(page.getByRole("link", { name: /个人设置/ })).toHaveAttribute("href", reader.settingsUrl)
+      await expect(page.getByRole("link", { name: "登录", exact: true })).toHaveCount(0)
+      expect(reads).toEqual([])
+    }
+    expect(mutations.requests).toEqual([])
+    expectExpectedHealth(health, { consoleErrors: [unauthorized] })
+  })
+}
+
+for (const [state, expiresAt] of [["已过期", "2000-01-01T00:00:00Z"], ["未过期", "2099-01-01T00:00:00Z"]] as const) {
+  test(`${state}的旧 Bearer 被清除且不读取作者数据`, async ({ page }) => {
+    const health = observePageHealth(page)
+    const requests: string[] = []
+    await installReadFixtures(page, { session: null })
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.startsWith("/api/v1/manage/") && request.method() === "GET") requests.push(request.url())
+    })
+    await page.addInitScript(({ key, expiresAt }) => localStorage.setItem(key, JSON.stringify({
+      accessToken: "obsolete", tokenType: "Bearer", expiresAt,
+    })), { key: sessionKey, expiresAt })
+    const login = page.getByRole("link", { name: "前往 IAM 登录" })
+    await gotoReady(page, editPath, login)
+    await expect(login).toHaveAttribute("href", `${loginPath}?returnTo=%2Fauthor%2Farticles%2F101%2Fedit`)
+    await expect(page).toHaveURL(editPath)
+    expect(await storedSession(page)).toBeNull()
+    expect(requests).toEqual([])
+    expectExpectedHealth(health, { consoleErrors: [unauthorized] })
+  })
+}
+
+test("另一标签页发现会话过期后本页重新确认身份，不中断公开阅读", async ({ page, context }) => {
   const health = observePageHealth(page)
-  const requests: string[] = []
-  await installMutationRecorder(page)
   await installReadFixtures(page)
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname.startsWith("/api/v1/manage/") && request.method() === "GET") requests.push(request.url())
-  })
-  await page.addInitScript(({ key, response }) => localStorage.setItem(key, JSON.stringify(response)), { key: sessionKey, response: session(new Date(Date.now() - 60_000).toISOString()) })
-
-  await gotoReady(page, "/author/articles/101/edit", page.getByRole("heading", { name: "作者登录", level: 1 }))
-
-  await expect(page.getByRole("alert")).toHaveText("登录会话已过期，请重新登录")
-  await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("redirect") === "/author/articles/101/edit")
+  const title = page.getByRole("heading", { name: articleTitle, level: 1 })
+  await gotoReady(page, article, title)
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible()
+  await context.clearCookies()
+  const other = await context.newPage()
+  await installReadFixtures(other, { session: null })
+  const refresh = page.waitForResponse(mePath)
+  await other.goto("/")
+  expect((await refresh).status()).toBe(401)
+  await expect(page.getByRole("link", { name: "登录", exact: true })).toHaveAttribute("href", `${loginPath}?returnTo=%2Farticles%2F101`)
+  await expect(page.getByRole("button", { name: "退出登录" })).toHaveCount(0)
+  await expect(title).toBeVisible()
+  await expect(page).toHaveURL(article)
   expect(await storedSession(page)).toBeNull()
-  expect(requests).toEqual([])
-  expectHealthy(health)
+  expectExpectedHealth(health, { consoleErrors: [unauthorized] })
 })
 
-test("浏览器内会话过期后作者导航重新要求登录", async ({ page }) => {
+test("恢复中不阻塞公开阅读，503 后由用户重试，403 提供切换账号入口", async ({ page }) => {
   const health = observePageHealth(page)
-  const now = Date.now()
-  await page.clock.setFixedTime(new Date(now))
-  await installLogin(page, session(new Date(now + 60_000).toISOString()))
-  await gotoReady(page, "/login", page.getByRole("heading", { name: "作者登录", level: 1 }))
-  await submitLogin(page)
-  await expect(page.getByTestId("save-article")).toBeEnabled()
-
-  await page.clock.setFixedTime(new Date(now + 120_000))
-  await page.getByRole("link", { name: "分类与标签", exact: true }).click()
-
-  await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("redirect") === "/author/taxonomy")
-  expect(await storedSession(page)).toBeNull()
-  expectHealthy(health)
-})
-
-test("受保护请求返回 401 后清除会话并在下一次作者导航要求登录", async ({ page }) => {
-  const health = observePageHealth(page)
-  const response = session()
-  await installLogin(page, response)
-  await gotoReady(page, "/author/taxonomy", page.getByRole("heading", { name: "作者登录", level: 1 }))
-  await submitLogin(page)
-  await expect(page.getByRole("heading", { name: "文章分类", level: 2 })).toBeVisible()
-  await expect(page.getByText("Vue 3", { exact: true })).toBeVisible()
-  const tagsPending = Promise.withResolvers<void>()
-  await page.route(`**${tagPath}?*`, async (route) => {
-    if (route.request().method() !== "GET") {
-      await route.fallback()
-      return
-    }
-    // 保持新建页的标签读取在途，由应用在同组分类读取失败后取消。
-    tagsPending.resolve()
+  await installReadFixtures(page)
+  const pending = Promise.withResolvers<void>()
+  let reads = 0
+  await page.route(mePath, async route => {
+    const status = ++reads === 1 ? 503 : 403
+    await expectSessionRequest(route.request())
+    await pending.promise
+    await rejectSession(route, status)
   })
-  const problem = { type: "/problems/unauthorized", title: "未认证", status: 401, detail: "登录令牌已失效", instance: categoryPath, requestId: "e2e-auth-request", errors: {} } satisfies Problem
-  await page.route(`**${categoryPath}?*`, async (route) => {
-    if (route.request().method() !== "GET") {
-      await route.fallback()
-      return
-    }
-    await tagsPending.promise
-    await route.fulfill({ status: 401, contentType: "application/problem+json", json: problem })
-  })
-
-  const rejectedRequest = page.waitForRequest((request) => new URL(request.url()).pathname === categoryPath && request.method() === "GET")
-  await page.getByRole("link", { name: "新文章", exact: true }).click()
-  expect((await rejectedRequest).headers()["authorization"]).toBe(`Bearer ${response.accessToken}`)
-  await expect(page.getByRole("heading", { name: "写作台加载失败", level: 2 })).toBeVisible()
-  const canceledTags = /^GET https?:\/\/[^/]+\/api\/v1\/manage\/tags\?pageSize=100&page=1 net::ERR_ABORTED$/
-  await expect.poll(() => health.failedRequests).toEqual([expect.stringMatching(canceledTags)])
-  expect(await storedSession(page)).toBeNull()
-  await page.getByRole("link", { name: "分类与标签", exact: true }).click()
-
-  await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("redirect") === "/author/taxonomy")
-  await expect(page.getByLabel("用户名", { exact: true })).toBeVisible()
-  expect(await storedSession(page)).toBeNull()
+  const title = page.getByRole("heading", { name: articleTitle, level: 1 })
+  try {
+    await gotoReady(page, article, title)
+    await expect(page.getByText("确认登录中…")).toBeVisible()
+    expectHealthy(health)
+  } finally { pending.resolve() }
+  await page.getByRole("button", { name: "会话暂不可用，重试" }).click()
+  await expect(page.getByRole("link", { name: "无访问权限，切换账号" })).toHaveAttribute("href", `${loginPath}?returnTo=%2Farticles%2F101`)
+  await expect(title).toBeVisible()
+  expect(reads).toBe(2)
   expectExpectedHealth(health, {
-    consoleErrors: [/^Failed to load resource: the server responded with a status of 401 \(Unauthorized\)$/],
-    failedRequests: [canceledTags],
+    consoleErrors: [unavailable, /^Failed to load resource: the server responded with a status of 403 \(Forbidden\)$/],
   })
+})
+
+test("退出 503 仍交付地址时继续 IAM，不重放退出", async ({ page }) => {
+  const health = observePageHealth(page)
+  await installReadFixtures(page)
+  await installLogout(page, 503)
+  let posts = 0
+  page.on("request", request => { if (new URL(request.url()).pathname === logoutPath) posts++ })
+  await gotoReady(page, "/", page.locator("#hero-profile-name"))
+  await page.getByRole("button", { name: "退出登录" }).click()
+  await expect(page).toHaveURL(iamLogout)
+  expect(posts).toBe(1)
+  expectExpectedHealth(health, { consoleErrors: [unavailable] })
+})
+
+test("退出 503 Problem 只回查一次，不能声称已完成统一退出", async ({ page }) => {
+  const health = observePageHealth(page)
+  await installReadFixtures(page)
+  await gotoReady(page, "/", page.locator("#hero-profile-name"))
+  const logout = page.getByRole("button", { name: "退出登录" })
+  await expect(logout).toBeVisible()
+  const requests: string[] = []
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname
+    if (path.startsWith("/api/v1/auth/")) requests.push(`${request.method()} ${path}`)
+  })
+  await page.route(logoutPath, async route => {
+    await expectSessionRequest(route.request())
+    await page.context().clearCookies()
+    await rejectSession(route, 503)
+  })
+  await logout.click()
+  await expect(page.getByRole("alert")).toContainText("本站已退出，IAM 登录可能仍然有效")
+  await expect(page.getByRole("link", { name: "登录", exact: true })).toBeVisible()
+  await expect(page).toHaveURL("/")
+  expect(requests).toEqual([`POST ${logoutPath}`, `GET ${mePath}`])
+  expectExpectedHealth(health, { consoleErrors: [unavailable, unauthorized] })
 })

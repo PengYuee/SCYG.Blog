@@ -64,13 +64,14 @@ func (repo *Repository) Save(ctx context.Context, value *Article) error {
 	if err := repo.lockArticleTypes(ctx, value.ArticleTypeID(), articleTypeID); err != nil {
 		return err
 	}
-	if err := repo.lockTags(ctx, value.TagIDs()); err != nil {
+	tags := value.TagIDs()
+	if err := repo.lockTags(ctx, tags); err != nil {
 		return err
 	}
 	if row.Version == 1 {
-		return repo.create(ctx, row, value.TagIDs())
+		return repo.create(ctx, row, tags)
 	}
-	return repo.update(ctx, row, value.TagIDs())
+	return repo.update(ctx, row, tags)
 }
 
 func (repo *Repository) lockArticleTypes(ctx context.Context, ids ...ArticleTypeID) error {
@@ -104,7 +105,7 @@ func (repo *Repository) lockArticleTypes(ctx context.Context, ids ...ArticleType
 }
 
 func (repo *Repository) create(ctx context.Context, row articleModel, tags []TagID) error {
-	if err := repo.db.WithContext(ctx).Select("id", "article_type_id", "title", "slug", "digest", "content", "status", "support", "comment", "visited", "version", "created_at", "updated_at", "deleted_at", "is_deleted").Create(&row).Error; err != nil {
+	if err := repo.db.WithContext(ctx).Select("id", "author_id", "article_type_id", "title", "slug", "digest", "content", "status", "support", "comment", "visited", "version", "created_at", "updated_at", "deleted_at", "is_deleted").Create(&row).Error; err != nil {
 		return translate(err)
 	}
 	return repo.replaceTags(ctx, row.ID, tags)
@@ -148,9 +149,6 @@ func (repo *Repository) replaceTags(ctx context.Context, articleID int64, tags [
 	if err := repo.db.WithContext(ctx).Where("article_id = ?", articleID).Find(&existing).Error; err != nil {
 		return translate(err)
 	}
-	if err := repo.lockTags(ctx, tags); err != nil {
-		return err
-	}
 	wanted := make(map[int64]struct{}, len(tags))
 	for _, id := range tags {
 		wanted[id.Int64()] = struct{}{}
@@ -180,7 +178,6 @@ func (repo *Repository) lockTags(ctx context.Context, tags []TagID) error {
 	for index, id := range tags {
 		ids[index] = id.Int64()
 	}
-	sort.Slice(ids, func(left, right int) bool { return ids[left] < ids[right] })
 	var rows []struct {
 		ID int64 `gorm:"column:id"`
 	}

@@ -2,6 +2,7 @@
 import { ChatBubbleLeftIcon, EyeIcon, HandThumbUpIcon, PhotoIcon } from "@heroicons/vue/20/solid"
 import { ref } from "vue"
 import { RouterLink } from "vue-router"
+import ArticleByline from "@/components/article/ArticleByline.vue"
 import type { ArticleSummary, PublicArticleTypeSummary } from "@/types/article"
 
 /** 文章卡片输入属性。 */
@@ -28,7 +29,8 @@ const imageFailed = ref(false)
         <RouterLink :to="`/articles/${article.id}`" class="rounded-sm group-hover:text-accent group-focus-within:text-accent">{{ article.title }}</RouterLink>
       </h3>
       <p class="mt-3 line-clamp-3 text-pretty text-sm leading-[var(--line-height-small)] text-text-secondary">{{ article.digest }}</p>
-      <div class="article-meta mt-auto flex items-center justify-between gap-3 border-t border-border-subtle pt-4 text-xs text-text-tertiary">
+      <div class="article-meta mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-4 text-xs text-text-secondary">
+        <ArticleByline :author="article.author" />
         <time :datetime="article.createdAt">{{ article.createdAt.slice(0, 10) }}</time>
         <span class="flex items-center gap-3">
           <span class="inline-flex items-center gap-1" :aria-label="`${article.visited} 次阅读`"><EyeIcon class="size-4" aria-hidden="true" />{{ article.visited }}</span>

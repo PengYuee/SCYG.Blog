@@ -13,23 +13,28 @@ import (
 	generated "github.com/PengYuee/SCYG.Blog/backend/internal/generated/openapi"
 )
 
-// tagPatchProbe implements one strict operation and inherits unreachable methods for boundary tests.
+const expectedUserID = "abcdef0123456789abcdef0123456789"
+
+// tagPatchProbe records the header bound by the generated strict handler.
 type tagPatchProbe struct {
 	generated.StrictServerInterface
 	reached bool
+	userID  string
 }
 
 // CreateManageArticle 记录创建请求已通过契约校验并进入生成绑定。
-func (probe *tagPatchProbe) CreateManageArticle(_ context.Context, _ generated.CreateManageArticleRequestObject) (generated.CreateManageArticleResponseObject, error) {
+func (probe *tagPatchProbe) CreateManageArticle(_ context.Context, request generated.CreateManageArticleRequestObject) (generated.CreateManageArticleResponseObject, error) {
 	probe.reached = true
+	probe.userID = request.Params.XExpectedUserID
 	return generated.CreateManageArticle201JSONResponse{
 		Headers: generated.CreateManageArticle201ResponseHeaders{ETag: `"1"`, Location: "/api/v1/manage/articles/1"},
 	}, nil
 }
 
 // PatchManageTag records successful traversal through validation and generated binding.
-func (probe *tagPatchProbe) PatchManageTag(_ context.Context, _ generated.PatchManageTagRequestObject) (generated.PatchManageTagResponseObject, error) {
+func (probe *tagPatchProbe) PatchManageTag(_ context.Context, request generated.PatchManageTagRequestObject) (generated.PatchManageTagResponseObject, error) {
 	probe.reached = true
+	probe.userID = request.Params.XExpectedUserID
 	return generated.PatchManageTag200JSONResponse{
 		Headers: generated.PatchManageTag200ResponseHeaders{ETag: `"2"`},
 	}, nil
@@ -84,6 +89,9 @@ func Test_Middleware_allows_valid_patch_to_generated_handler(t *testing.T) {
 	if !probe.reached {
 		t.Fatal("valid request did not reach generated strict handler")
 	}
+	if probe.userID != expectedUserID {
+		t.Fatal("generated tag patch did not bind X-Expected-User-Id")
+	}
 }
 
 func Test_Middleware_accepts_article_creation_status_draft_and_published(t *testing.T) {
@@ -99,6 +107,9 @@ func Test_Middleware_accepts_article_creation_status_draft_and_published(t *test
 			// Then
 			if response.Code != http.StatusCreated || !probe.reached {
 				t.Fatalf("创建状态 %d 未通过契约校验：status=%d body=%s", status, response.Code, response.Body.String())
+			}
+			if probe.userID != expectedUserID {
+				t.Fatal("创建文章未绑定 X-Expected-User-Id")
 			}
 		})
 	}
@@ -161,6 +172,7 @@ func newValidationEngine(t *testing.T, options Options) (*tagPatchProbe, *gin.En
 func articleCreateRequest(status int) *http.Request {
 	body := fmt.Sprintf(`{"articleTypeId":1,"title":"标题","slug":"title","digest":"摘要","content":"正文","tagIds":[1],"status":%d}`, status)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/manage/articles", strings.NewReader(body))
+	request.Header.Set("X-Expected-User-Id", expectedUserID)
 	request.Header.Set("Content-Type", "application/json")
 	return request
 }
@@ -168,6 +180,7 @@ func articleCreateRequest(status int) *http.Request {
 // patchTagRequest builds one real Gin request against the generated route.
 func patchTagRequest(body string, ifMatch string) *http.Request {
 	request := httptest.NewRequest(http.MethodPatch, "/api/v1/manage/tags/1", strings.NewReader(body))
+	request.Header.Set("X-Expected-User-Id", expectedUserID)
 	request.Header.Set("Content-Type", "application/json")
 	if ifMatch != "" {
 		request.Header.Set("If-Match", ifMatch)

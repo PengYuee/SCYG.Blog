@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func validate(raw rawConfig) (Config, error) {
+func validate(raw rawConfig, file string) (Config, error) {
 	articleIndex, err := validateArticleIndex(raw.ArticleIndex)
 	if err != nil {
 		return Config{}, err
@@ -35,7 +35,7 @@ func validate(raw rawConfig) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	articleImages, err := validateArticleImages(raw.ArticleImages, environment)
+	articleImages, err := validateArticleImages(raw.ArticleImages)
 	if err != nil {
 		return Config{}, err
 	}
@@ -44,6 +44,10 @@ func validate(raw rawConfig) (Config, error) {
 		return Config{}, err
 	}
 	publicSearch, err := validatePublicSearch(raw.PublicSearch)
+	if err != nil {
+		return Config{}, err
+	}
+	iam, err := validateIAM(raw.IAM, file, environment, publicSearch, auth)
 	if err != nil {
 		return Config{}, err
 	}
@@ -73,7 +77,7 @@ func validate(raw rawConfig) (Config, error) {
 			maxOpenConns: raw.Database.MaxOpenConns, maxIdleConns: raw.Database.MaxIdleConns,
 		},
 		docs: Docs{enabled: raw.Docs.Enabled}, telemetry: Telemetry{otlpEndpoint: raw.Telemetry.OTLPEndpoint},
-		auth: auth, articleImages: articleImages, agent: agent, publicSearch: publicSearch, articleIndex: articleIndex,
+		auth: auth, iam: iam, articleImages: articleImages, agent: agent, publicSearch: publicSearch, articleIndex: articleIndex,
 	}, nil
 }
 
@@ -163,15 +167,12 @@ func validateAuth(raw rawAuth, environment Environment) (Auth, error) {
 	if issuer == "" {
 		return Auth{}, invalid("auth.issuer", "不能为空")
 	}
-	if raw.AccessTokenTTL <= 0 {
-		return Auth{}, invalid("auth.access_token_ttl", "必须大于零")
-	}
-	return Auth{jwtSecret: secret, issuer: issuer, accessTokenTTL: raw.AccessTokenTTL}, nil
+	return Auth{jwtSecret: secret, issuer: issuer}, nil
 }
 
 func invalid(field, rule string) error { return &ValidationError{Field: field, Rule: rule} }
 
-func validateArticleImages(raw rawArticleImages, environment Environment) (ArticleImages, error) {
+func validateArticleImages(raw rawArticleImages) (ArticleImages, error) {
 	rawDirectory := strings.TrimSpace(raw.Directory)
 	segments := strings.FieldsFunc(rawDirectory, func(character rune) bool { return character == '/' || character == '\\' })
 	if slices.Contains(segments, "..") {
@@ -202,26 +203,5 @@ func validateArticleImages(raw rawArticleImages, environment Environment) (Artic
 	if raw.MaxDimension <= 0 {
 		return ArticleImages{}, invalid("article_images.max_dimension", "必须大于零")
 	}
-	if raw.DevelopmentAuthorID != "" {
-		if environment != EnvironmentDevelopment {
-			return ArticleImages{}, invalid("article_images.development_author_id", "仅 development 环境允许配置固定作者")
-		}
-		if !validDevelopmentAuthorID(raw.DevelopmentAuthorID) {
-			return ArticleImages{}, invalid("article_images.development_author_id", "必须为 32 位小写十六进制")
-		}
-	}
-	return ArticleImages{directory: directory, developmentAuthorID: raw.DevelopmentAuthorID, pendingTTL: raw.PendingTTL, orphanGrace: raw.OrphanGrace, cleanupInterval: raw.CleanupInterval, uploadRequestBytes: raw.UploadRequestBytes, maxFileBytes: raw.MaxFileBytes, maxPixels: raw.MaxPixels, maxDimension: raw.MaxDimension}, nil
-}
-
-func validDevelopmentAuthorID(raw string) bool {
-	if len(raw) != 32 {
-		return false
-	}
-	for index := range len(raw) {
-		character := raw[index]
-		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
-			return false
-		}
-	}
-	return true
+	return ArticleImages{directory: directory, pendingTTL: raw.PendingTTL, orphanGrace: raw.OrphanGrace, cleanupInterval: raw.CleanupInterval, uploadRequestBytes: raw.UploadRequestBytes, maxFileBytes: raw.MaxFileBytes, maxPixels: raw.MaxPixels, maxDimension: raw.MaxDimension}, nil
 }

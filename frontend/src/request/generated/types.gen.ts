@@ -133,35 +133,44 @@ export type AgentResumeRequest = {
 };
 
 /**
- * 用户名和密码登录凭据。
+ * 本站用户及 IAM 展示资料。
  */
-export type LoginRequest = {
+export type AuthUser = {
     /**
-     * 登录用户名。
+     * Blog 本地用户标识。
      */
-    username: string;
-    /**
-     * 登录密码，不在错误响应中回显。
-     */
-    password: string;
+    id: string;
+    nickname: string;
+    avatarUrl: string;
 };
 
 /**
- * 短期访问令牌。
+ * 当前用户在 Blog 的会话和权限。
  */
-export type LoginResponse = {
+export type AuthSession = {
+    user: AuthUser;
     /**
-     * 短期 Bearer 访问令牌。
+     * 是否拥有本应用全部权限。
      */
-    accessToken: string;
+    allPermissions: boolean;
     /**
-     * 令牌类型：`Bearer` 表示 HTTP Bearer 认证。
+     * 本应用的有效权限编码列表。
      */
-    tokenType: 'Bearer';
+    permissions: Array<string>;
     /**
-     * 令牌过期时间。
+     * IAM 个人设置页面地址。
      */
-    expiresAt: string;
+    settingsUrl: string;
+};
+
+/**
+ * 浏览器继续 IAM 退出所需的导航信息，不表示本站会话已确认删除。
+ */
+export type LogoutResponse = {
+    /**
+     * 浏览器继续完成 IAM 退出的地址。
+     */
+    logoutUrl: string;
 };
 
 /**
@@ -370,10 +379,29 @@ export type PublicTagList = {
     page: PageInfo;
 };
 
+export type TaxonomyOption = {
+    id: PositiveId;
+    name: string;
+};
+
+export type TaxonomyOptionList = {
+    items: Array<TaxonomyOption>;
+    page: PageInfo;
+};
+
+/**
+ * 原作者公开署名。资料不可用时使用占位昵称和空头像地址。
+ */
+export type ArticleAuthor = {
+    nickname: string;
+    avatarUrl: string;
+};
+
 /**
  * 文章资源，包含所属类型、标签关系、状态、计数、版本和 UTC 时间。
  */
 export type Article = {
+    author: ArticleAuthor;
     /**
      * 标题。
      */
@@ -675,6 +703,16 @@ export type AgentRunWritable = {
 };
 
 /**
+ * 本页已确认的本站用户 ID，须与会话主体一致。
+ */
+export type ExpectedUser = string;
+
+/**
+ * 使用正式会话时必填，与本页已确认的本站用户 ID 一致；匿名 Bearer 请求不携带。
+ */
+export type RunExpectedUser = string;
+
+/**
  * Agent 生成的不透明 URL-safe ASCII 标识，长度 1–128；只允许 A–Z、a–z、0–9、点、下划线、波浪号、连字符，不能等于 . 或 ..。
  */
 export type AgentRunId2 = AgentRunId;
@@ -765,12 +803,14 @@ export type TagFilter = PositiveId;
 export type SearchFilter = string;
 
 export type LoginData = {
-    /**
-     * 用户登录凭据。
-     */
-    body: LoginRequest;
+    body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * 登录后返回的本站页面路径。缺省或不安全时返回首页。
+         */
+        returnTo?: string;
+    };
     url: '/api/v1/auth/login';
 };
 
@@ -780,25 +820,122 @@ export type LoginErrors = {
      */
     400: Problem;
     /**
-     * HTTP `401`，缺少或无法验证认证凭据。
-     */
-    401: Problem;
-    /**
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type LoginError = LoginErrors[keyof LoginErrors];
 
-export type LoginResponses = {
-    /**
-     * 登录成功。
-     */
-    200: LoginResponse;
+export type AuthCallbackData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/callback';
 };
 
-export type LoginResponse2 = LoginResponses[keyof LoginResponses];
+export type AuthCallbackErrors = {
+    /**
+     * HTTP `400`，请求参数或请求体校验失败。
+     */
+    400: Problem;
+    /**
+     * HTTP `401`，缺少或无法验证认证凭据。
+     */
+    401: Problem;
+    /**
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
+     */
+    403: Problem;
+    /**
+     * HTTP `500`，服务发生未处理错误。
+     */
+    500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
+};
+
+export type AuthCallbackError = AuthCallbackErrors[keyof AuthCallbackErrors];
+
+export type GetSessionData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/me';
+};
+
+export type GetSessionErrors = {
+    /**
+     * HTTP `401`，缺少或无法验证认证凭据。
+     */
+    401: Problem;
+    /**
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
+     */
+    403: Problem;
+    /**
+     * HTTP `500`，服务发生未处理错误。
+     */
+    500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
+};
+
+export type GetSessionError = GetSessionErrors[keyof GetSessionErrors];
+
+export type GetSessionResponses = {
+    /**
+     * 当前会话有效。
+     */
+    200: AuthSession;
+};
+
+export type GetSessionResponse = GetSessionResponses[keyof GetSessionResponses];
+
+export type LogoutData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/logout';
+};
+
+export type LogoutErrors = {
+    /**
+     * HTTP `401`，缺少或无法验证认证凭据。
+     */
+    401: Problem;
+    /**
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
+     */
+    403: Problem;
+    /**
+     * HTTP `500`，服务发生未处理错误。
+     */
+    500: Problem;
+    /**
+     * 若无法确认本站会话已删除，但已清理对应 Cookie，返回 application/json，浏览器仍须导航到 logoutUrl 继续 IAM 退出。若无法提供 IAM 退出地址，返回 application/problem+json。
+     */
+    503: LogoutResponse;
+};
+
+export type LogoutError = LogoutErrors[keyof LogoutErrors];
+
+export type LogoutResponses = {
+    /**
+     * 本站会话已终止。
+     */
+    200: LogoutResponse;
+};
+
+export type LogoutResponse2 = LogoutResponses[keyof LogoutResponses];
 
 export type ListArticlesData = {
     body?: never;
@@ -890,6 +1027,12 @@ export type GetArticleResponse = GetArticleResponses[keyof GetArticleResponses];
 
 export type ListManageArticlesData = {
     body?: never;
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
     path?: never;
     query?: {
         /**
@@ -926,13 +1069,17 @@ export type ListManageArticlesErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type ListManageArticlesError = ListManageArticlesErrors[keyof ListManageArticlesErrors];
@@ -951,6 +1098,12 @@ export type CreateManageArticleData = {
      * 创建文章所需的 JSON 数据。
      */
     body: ArticleCreate;
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
     path?: never;
     query?: never;
     url: '/api/v1/manage/articles';
@@ -966,7 +1119,7 @@ export type CreateManageArticleErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -981,6 +1134,10 @@ export type CreateManageArticleErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type CreateManageArticleError = CreateManageArticleErrors[keyof CreateManageArticleErrors];
@@ -997,6 +1154,10 @@ export type CreateManageArticleResponse = CreateManageArticleResponses[keyof Cre
 export type DeleteManageArticleData = {
     body?: never;
     headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
         /**
          * 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
          */
@@ -1018,13 +1179,17 @@ export type DeleteManageArticleErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
      * HTTP `404`，资源不存在或不可公开访问。
      */
     404: Problem;
+    /**
+     * HTTP `409`，唯一性或业务前置条件冲突。
+     */
+    409: Problem;
     /**
      * HTTP `412`，`If-Match` 已过期，与当前版本不一致。
      */
@@ -1037,6 +1202,10 @@ export type DeleteManageArticleErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type DeleteManageArticleError = DeleteManageArticleErrors[keyof DeleteManageArticleErrors];
@@ -1052,6 +1221,12 @@ export type DeleteManageArticleResponse = DeleteManageArticleResponses[keyof Del
 
 export type GetManageArticleData = {
     body?: never;
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
     path: {
         /**
          * 文章正整数标识。
@@ -1068,7 +1243,7 @@ export type GetManageArticleErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -1079,6 +1254,10 @@ export type GetManageArticleErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type GetManageArticleError = GetManageArticleErrors[keyof GetManageArticleErrors];
@@ -1098,6 +1277,10 @@ export type PatchManageArticleData = {
      */
     body: ArticlePatch;
     headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
         /**
          * 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
          */
@@ -1123,7 +1306,7 @@ export type PatchManageArticleErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -1146,6 +1329,10 @@ export type PatchManageArticleErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type PatchManageArticleError = PatchManageArticleErrors[keyof PatchManageArticleErrors];
@@ -1162,6 +1349,10 @@ export type PatchManageArticleResponse = PatchManageArticleResponses[keyof Patch
 export type PublishManageArticleData = {
     body?: never;
     headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
         /**
          * 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
          */
@@ -1183,13 +1374,17 @@ export type PublishManageArticleErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
      * HTTP `404`，资源不存在或不可公开访问。
      */
     404: Problem;
+    /**
+     * HTTP `409`，唯一性或业务前置条件冲突。
+     */
+    409: Problem;
     /**
      * HTTP `412`，`If-Match` 已过期，与当前版本不一致。
      */
@@ -1202,6 +1397,10 @@ export type PublishManageArticleErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type PublishManageArticleError = PublishManageArticleErrors[keyof PublishManageArticleErrors];
@@ -1218,6 +1417,10 @@ export type PublishManageArticleResponse = PublishManageArticleResponses[keyof P
 export type ArchiveManageArticleData = {
     body?: never;
     headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
         /**
          * 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
          */
@@ -1239,13 +1442,17 @@ export type ArchiveManageArticleErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
      * HTTP `404`，资源不存在或不可公开访问。
      */
     404: Problem;
+    /**
+     * HTTP `409`，唯一性或业务前置条件冲突。
+     */
+    409: Problem;
     /**
      * HTTP `412`，`If-Match` 已过期，与当前版本不一致。
      */
@@ -1258,6 +1465,10 @@ export type ArchiveManageArticleErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type ArchiveManageArticleError = ArchiveManageArticleErrors[keyof ArchiveManageArticleErrors];
@@ -1423,8 +1634,126 @@ export type GetPublicTagResponses = {
 
 export type GetPublicTagResponse = GetPublicTagResponses[keyof GetPublicTagResponses];
 
+export type ListArticleTypeOptionsData = {
+    body?: never;
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
+    path?: never;
+    query?: {
+        /**
+         * 从 `1` 开始的页码，默认 `1`。
+         */
+        page?: number;
+        /**
+         * 每页数量，默认 `20`，范围 `1` 至 `100`。
+         */
+        pageSize?: number;
+    };
+    url: '/api/v1/manage/options/article-types';
+};
+
+export type ListArticleTypeOptionsErrors = {
+    /**
+     * HTTP `400`，请求参数或请求体校验失败。
+     */
+    400: Problem;
+    /**
+     * HTTP `401`，缺少或无法验证认证凭据。
+     */
+    401: Problem;
+    /**
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
+     */
+    403: Problem;
+    /**
+     * HTTP `500`，服务发生未处理错误。
+     */
+    500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
+};
+
+export type ListArticleTypeOptionsError = ListArticleTypeOptionsErrors[keyof ListArticleTypeOptionsErrors];
+
+export type ListArticleTypeOptionsResponses = {
+    /**
+     * 分类选项。
+     */
+    200: TaxonomyOptionList;
+};
+
+export type ListArticleTypeOptionsResponse = ListArticleTypeOptionsResponses[keyof ListArticleTypeOptionsResponses];
+
+export type ListTagOptionsData = {
+    body?: never;
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
+    path?: never;
+    query?: {
+        /**
+         * 从 `1` 开始的页码，默认 `1`。
+         */
+        page?: number;
+        /**
+         * 每页数量，默认 `20`，范围 `1` 至 `100`。
+         */
+        pageSize?: number;
+    };
+    url: '/api/v1/manage/options/tags';
+};
+
+export type ListTagOptionsErrors = {
+    /**
+     * HTTP `400`，请求参数或请求体校验失败。
+     */
+    400: Problem;
+    /**
+     * HTTP `401`，缺少或无法验证认证凭据。
+     */
+    401: Problem;
+    /**
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
+     */
+    403: Problem;
+    /**
+     * HTTP `500`，服务发生未处理错误。
+     */
+    500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
+};
+
+export type ListTagOptionsError = ListTagOptionsErrors[keyof ListTagOptionsErrors];
+
+export type ListTagOptionsResponses = {
+    /**
+     * 标签选项。
+     */
+    200: TaxonomyOptionList;
+};
+
+export type ListTagOptionsResponse = ListTagOptionsResponses[keyof ListTagOptionsResponses];
+
 export type ListManageArticleTypesData = {
     body?: never;
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
     path?: never;
     query?: {
         /**
@@ -1457,13 +1786,17 @@ export type ListManageArticleTypesErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type ListManageArticleTypesError = ListManageArticleTypesErrors[keyof ListManageArticleTypesErrors];
@@ -1482,6 +1815,12 @@ export type CreateManageArticleTypeData = {
      * 创建文章类型所需的 JSON 数据。
      */
     body: ArticleTypeCreate;
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
     path?: never;
     query?: never;
     url: '/api/v1/manage/article-types';
@@ -1497,7 +1836,7 @@ export type CreateManageArticleTypeErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -1508,6 +1847,10 @@ export type CreateManageArticleTypeErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type CreateManageArticleTypeError = CreateManageArticleTypeErrors[keyof CreateManageArticleTypeErrors];
@@ -1524,6 +1867,10 @@ export type CreateManageArticleTypeResponse = CreateManageArticleTypeResponses[k
 export type DeleteManageArticleTypeData = {
     body?: never;
     headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
         /**
          * 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
          */
@@ -1545,7 +1892,7 @@ export type DeleteManageArticleTypeErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -1568,6 +1915,10 @@ export type DeleteManageArticleTypeErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type DeleteManageArticleTypeError = DeleteManageArticleTypeErrors[keyof DeleteManageArticleTypeErrors];
@@ -1583,6 +1934,12 @@ export type DeleteManageArticleTypeResponse = DeleteManageArticleTypeResponses[k
 
 export type GetManageArticleTypeData = {
     body?: never;
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
     path: {
         /**
          * 文章类型正整数标识。
@@ -1599,7 +1956,7 @@ export type GetManageArticleTypeErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -1610,6 +1967,10 @@ export type GetManageArticleTypeErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type GetManageArticleTypeError = GetManageArticleTypeErrors[keyof GetManageArticleTypeErrors];
@@ -1629,6 +1990,10 @@ export type PatchManageArticleTypeData = {
      */
     body: ArticleTypePatch;
     headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
         /**
          * 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
          */
@@ -1654,7 +2019,7 @@ export type PatchManageArticleTypeErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -1677,6 +2042,10 @@ export type PatchManageArticleTypeErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type PatchManageArticleTypeError = PatchManageArticleTypeErrors[keyof PatchManageArticleTypeErrors];
@@ -1692,6 +2061,12 @@ export type PatchManageArticleTypeResponse = PatchManageArticleTypeResponses[key
 
 export type ListManageTagsData = {
     body?: never;
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
     path?: never;
     query?: {
         /**
@@ -1724,13 +2099,17 @@ export type ListManageTagsErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type ListManageTagsError = ListManageTagsErrors[keyof ListManageTagsErrors];
@@ -1749,6 +2128,12 @@ export type CreateManageTagData = {
      * 创建标签所需的 JSON 数据。
      */
     body: TagCreate;
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
     path?: never;
     query?: never;
     url: '/api/v1/manage/tags';
@@ -1764,7 +2149,7 @@ export type CreateManageTagErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -1775,6 +2160,10 @@ export type CreateManageTagErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type CreateManageTagError = CreateManageTagErrors[keyof CreateManageTagErrors];
@@ -1791,6 +2180,10 @@ export type CreateManageTagResponse = CreateManageTagResponses[keyof CreateManag
 export type DeleteManageTagData = {
     body?: never;
     headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
         /**
          * 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
          */
@@ -1812,7 +2205,7 @@ export type DeleteManageTagErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -1835,6 +2228,10 @@ export type DeleteManageTagErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type DeleteManageTagError = DeleteManageTagErrors[keyof DeleteManageTagErrors];
@@ -1850,6 +2247,12 @@ export type DeleteManageTagResponse = DeleteManageTagResponses[keyof DeleteManag
 
 export type GetManageTagData = {
     body?: never;
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
     path: {
         /**
          * 标签正整数标识。
@@ -1866,7 +2269,7 @@ export type GetManageTagErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -1877,6 +2280,10 @@ export type GetManageTagErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type GetManageTagError = GetManageTagErrors[keyof GetManageTagErrors];
@@ -1896,6 +2303,10 @@ export type PatchManageTagData = {
      */
     body: TagPatch;
     headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
         /**
          * 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
          */
@@ -1921,7 +2332,7 @@ export type PatchManageTagErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -1944,6 +2355,10 @@ export type PatchManageTagErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type PatchManageTagError = PatchManageTagErrors[keyof PatchManageTagErrors];
@@ -1967,6 +2382,12 @@ export type CreateManageArticleImageData = {
          */
         file: Blob | File;
     };
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
     path?: never;
     query?: never;
     url: '/api/v1/manage/article-images';
@@ -1982,7 +2403,7 @@ export type CreateManageArticleImageErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -1993,6 +2414,10 @@ export type CreateManageArticleImageErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type CreateManageArticleImageError = CreateManageArticleImageErrors[keyof CreateManageArticleImageErrors];
@@ -2008,6 +2433,12 @@ export type CreateManageArticleImageResponse = CreateManageArticleImageResponses
 
 export type DeleteArticleImageData = {
     body?: never;
+    headers: {
+        /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+    };
     path: {
         /**
          * 32 位小写十六进制正文图片标识。
@@ -2028,7 +2459,7 @@ export type DeleteArticleImageErrors = {
      */
     401: Problem;
     /**
-     * HTTP `403`，写操作授权被拒绝。
+     * HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。
      */
     403: Problem;
     /**
@@ -2043,6 +2474,10 @@ export type DeleteArticleImageErrors = {
      * HTTP `500`，服务发生未处理错误。
      */
     500: Problem;
+    /**
+     * HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。
+     */
+    503: Problem;
 };
 
 export type DeleteArticleImageError = DeleteArticleImageErrors[keyof DeleteArticleImageErrors];
@@ -2099,15 +2534,15 @@ export type AgentPublicSessionData = {
 
 export type AgentPublicSessionErrors = {
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     400: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     404: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     413: Problem;
     /**
@@ -2115,15 +2550,15 @@ export type AgentPublicSessionErrors = {
      */
     429: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     500: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     503: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     default: Problem;
 };
@@ -2157,27 +2592,27 @@ export type AgentPublicSearchData = {
 
 export type AgentPublicSearchErrors = {
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     400: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     401: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     404: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     409: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     413: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     415: Problem;
     /**
@@ -2185,15 +2620,15 @@ export type AgentPublicSearchErrors = {
      */
     429: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     500: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     503: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     default: Problem;
 };
@@ -2216,6 +2651,10 @@ export type AgentSearchData = {
     body: unknown;
     headers: {
         /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+        /**
          * 必填 UUID v4。每个新的逻辑操作生成新 key，仅重试同一操作沿用原 key，不得跨 capability、RPC、Run 或 interaction 复用。Create、Resume、Cancel 共用 user_id + key 作用域；仅成功操作持久化，自成功提交起保留 24 小时。有效期内重试返回绑定 Run 的当前状态，不重复执行，也不比较请求摘要或操作类型；重放仍校验 owner。到期后可能作为新请求处理，仍受交互和终态约束。
          */
         'Idempotency-Key': string;
@@ -2227,27 +2666,27 @@ export type AgentSearchData = {
 
 export type AgentSearchErrors = {
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     400: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     401: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     404: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     409: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     413: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     415: Problem;
     /**
@@ -2255,15 +2694,15 @@ export type AgentSearchErrors = {
      */
     429: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     500: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     503: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     default: Problem;
 };
@@ -2286,6 +2725,10 @@ export type AgentWriteData = {
     body: unknown;
     headers: {
         /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+        /**
          * 必填 UUID v4。每个新的逻辑操作生成新 key，仅重试同一操作沿用原 key，不得跨 capability、RPC、Run 或 interaction 复用。Create、Resume、Cancel 共用 user_id + key 作用域；仅成功操作持久化，自成功提交起保留 24 小时。有效期内重试返回绑定 Run 的当前状态，不重复执行，也不比较请求摘要或操作类型；重放仍校验 owner。到期后可能作为新请求处理，仍受交互和终态约束。
          */
         'Idempotency-Key': string;
@@ -2297,27 +2740,27 @@ export type AgentWriteData = {
 
 export type AgentWriteErrors = {
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     400: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     401: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     404: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     409: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     413: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     415: Problem;
     /**
@@ -2325,15 +2768,15 @@ export type AgentWriteErrors = {
      */
     429: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     500: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     503: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     default: Problem;
 };
@@ -2356,6 +2799,10 @@ export type AgentPolishData = {
     body: unknown;
     headers: {
         /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+        /**
          * 必填 UUID v4。每个新的逻辑操作生成新 key，仅重试同一操作沿用原 key，不得跨 capability、RPC、Run 或 interaction 复用。Create、Resume、Cancel 共用 user_id + key 作用域；仅成功操作持久化，自成功提交起保留 24 小时。有效期内重试返回绑定 Run 的当前状态，不重复执行，也不比较请求摘要或操作类型；重放仍校验 owner。到期后可能作为新请求处理，仍受交互和终态约束。
          */
         'Idempotency-Key': string;
@@ -2367,27 +2814,27 @@ export type AgentPolishData = {
 
 export type AgentPolishErrors = {
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     400: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     401: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     404: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     409: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     413: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     415: Problem;
     /**
@@ -2395,15 +2842,15 @@ export type AgentPolishErrors = {
      */
     429: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     500: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     503: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     default: Problem;
 };
@@ -2426,6 +2873,10 @@ export type AgentChatData = {
     body: unknown;
     headers: {
         /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+        /**
          * 必填 UUID v4。每个新的逻辑操作生成新 key，仅重试同一操作沿用原 key，不得跨 capability、RPC、Run 或 interaction 复用。Create、Resume、Cancel 共用 user_id + key 作用域；仅成功操作持久化，自成功提交起保留 24 小时。有效期内重试返回绑定 Run 的当前状态，不重复执行，也不比较请求摘要或操作类型；重放仍校验 owner。到期后可能作为新请求处理，仍受交互和终态约束。
          */
         'Idempotency-Key': string;
@@ -2437,27 +2888,27 @@ export type AgentChatData = {
 
 export type AgentChatErrors = {
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     400: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     401: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     404: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     409: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     413: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     415: Problem;
     /**
@@ -2465,15 +2916,15 @@ export type AgentChatErrors = {
      */
     429: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     500: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     503: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     default: Problem;
 };
@@ -2491,6 +2942,12 @@ export type AgentChatResponse = AgentChatResponses[keyof AgentChatResponses];
 
 export type AgentGetData = {
     body?: never;
+    headers?: {
+        /**
+         * 使用正式会话时必填，与本页已确认的本站用户 ID 一致；匿名 Bearer 请求不携带。
+         */
+        'X-Expected-User-Id'?: string;
+    };
     path: {
         /**
          * Agent 生成的不透明 URL-safe ASCII 标识，长度 1–128；只允许 A–Z、a–z、0–9、点、下划线、波浪号、连字符，不能等于 . 或 ..。
@@ -2503,19 +2960,19 @@ export type AgentGetData = {
 
 export type AgentGetErrors = {
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     400: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     401: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     404: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     409: Problem;
     /**
@@ -2523,15 +2980,15 @@ export type AgentGetErrors = {
      */
     429: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     500: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     503: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     default: Problem;
 };
@@ -2551,6 +3008,10 @@ export type AgentEventsData = {
     body?: never;
     headers?: {
         /**
+         * 使用正式会话时必填，与本页已确认的本站用户 ID 一致；匿名 Bearer 请求不携带。
+         */
+        'X-Expected-User-Id'?: string;
+        /**
          * 可选的不透明事件游标；提供时必须为 1–256 个 ASCII 字节。Blog 不解析、不比较、不持久化，作为 after_event_id 原样传给 Agent；省略时由 Agent 使用默认订阅位置。
          */
         'Last-Event-ID'?: string;
@@ -2567,19 +3028,19 @@ export type AgentEventsData = {
 
 export type AgentEventsErrors = {
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     400: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     401: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     404: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     409: Problem;
     /**
@@ -2587,15 +3048,15 @@ export type AgentEventsErrors = {
      */
     429: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     500: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     503: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     default: Problem;
 };
@@ -2618,6 +3079,10 @@ export type AgentResumeData = {
     body: AgentResumeRequest;
     headers: {
         /**
+         * 本页已确认的本站用户 ID，须与会话主体一致。
+         */
+        'X-Expected-User-Id': string;
+        /**
          * 必填 UUID v4。每个新的逻辑操作生成新 key，仅重试同一操作沿用原 key，不得跨 capability、RPC、Run 或 interaction 复用。Create、Resume、Cancel 共用 user_id + key 作用域；仅成功操作持久化，自成功提交起保留 24 小时。有效期内重试返回绑定 Run 的当前状态，不重复执行，也不比较请求摘要或操作类型；重放仍校验 owner。到期后可能作为新请求处理，仍受交互和终态约束。
          */
         'Idempotency-Key': string;
@@ -2634,27 +3099,27 @@ export type AgentResumeData = {
 
 export type AgentResumeErrors = {
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     400: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     401: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     404: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     409: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     413: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     415: Problem;
     /**
@@ -2662,15 +3127,15 @@ export type AgentResumeErrors = {
      */
     429: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     500: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     503: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     default: Problem;
 };
@@ -2690,6 +3155,10 @@ export type AgentCancelData = {
     body?: never;
     headers: {
         /**
+         * 使用正式会话时必填，与本页已确认的本站用户 ID 一致；匿名 Bearer 请求不携带。
+         */
+        'X-Expected-User-Id'?: string;
+        /**
          * 必填 UUID v4。每个新的逻辑操作生成新 key，仅重试同一操作沿用原 key，不得跨 capability、RPC、Run 或 interaction 复用。Create、Resume、Cancel 共用 user_id + key 作用域；仅成功操作持久化，自成功提交起保留 24 小时。有效期内重试返回绑定 Run 的当前状态，不重复执行，也不比较请求摘要或操作类型；重放仍校验 owner。到期后可能作为新请求处理，仍受交互和终态约束。
          */
         'Idempotency-Key': string;
@@ -2706,23 +3175,23 @@ export type AgentCancelData = {
 
 export type AgentCancelErrors = {
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     400: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     401: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     404: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     409: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     413: Problem;
     /**
@@ -2730,15 +3199,15 @@ export type AgentCancelErrors = {
      */
     429: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     500: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     503: Problem;
     /**
-     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
+     * RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。
      */
     default: Problem;
 };

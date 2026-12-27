@@ -1,3 +1,5 @@
+import type { AuthSession } from "@/request/generated"
+import { authorAccess } from "@/services/author-access"
 import type { AuthorArticleType, AuthorTag } from "@/services/author-contracts"
 import type { AuthorRuntime } from "@/services/author-runtime"
 import { createMutationGuard } from "@/services/mutation-guard"
@@ -9,16 +11,25 @@ export type FakeAuthorCalls = { articleWrites: number; uploads: number; imageDel
 type AuthorArticleRepository = AuthorRuntime["articles"]
 type AuthorTaxonomyRepository = AuthorRuntime["taxonomy"]
 
-export function createFakeAuthorRuntime(): AuthorRuntime {
-  const { articles, taxonomy } = createFakeAuthorRepositories()
-  const guard = createMutationGuard(() => ({
-    kind: "authenticated", session: { accessToken: "test-token", tokenType: "Bearer", expiresAt: "2099-01-01T00:00:00Z" },
-  }))
-  return { articles, taxonomy, guard }
+/** 本站 me 返回的用户资料，不提供令牌或默认管理权限。 */
+export function createFakeSession(id = "a".repeat(32), permissions: string[] = []): AuthSession {
+  return {
+    user: { id, nickname: "林溪", avatarUrl: "https://iam.test/avatar.png" },
+    allPermissions: false,
+    permissions,
+    settingsUrl: "https://iam.test/settings",
+  }
+}
+
+/** 完整工作台默认可操作；权限场景显式传入当前会话。 */
+export function createFakeAuthorRuntime(session: AuthSession = { ...createFakeSession(), allPermissions: true }): AuthorRuntime {
+  const { articles, taxonomy, editorOptions } = createFakeAuthorRepositories(session)
+  const guard = createMutationGuard(() => ({ kind: "authenticated", session }))
+  return { articles, taxonomy, editorOptions, access: authorAccess(session), guard }
 }
 
 /** 创建仅供测试注入的内存作者仓储。 */
-export function createFakeAuthorRepositories(): { readonly articles: AuthorArticleRepository; readonly taxonomy: AuthorTaxonomyRepository; readonly calls: FakeAuthorCalls } {
+export function createFakeAuthorRepositories(session = createFakeSession()) {
   const calls: FakeAuthorCalls = { articleWrites: 0, uploads: 0, imageDeletes: 0, taxonomyWrites: 0 }
   const articleTypes: AuthorArticleType[] = [{ id: 1, name: "工程笔记", imageUrl: null, menu: 1, version: 1 }]
   /** Fake 标签状态保留服务端版本以支持并发删除契约。 */
@@ -26,13 +37,22 @@ export function createFakeAuthorRepositories(): { readonly articles: AuthorArtic
   /** 下一个 Fake 标签标识；删除标签不会回退该单调分配器。 */
   let nextTagId = tags.reduce((largestId, tag) => Math.max(largestId, tag.id), 0) + 1
   let nextArticleId = 43
-  let detail: ArticleDetail = { id: 42, title: "受保护的富文本写作", slug: "guarded-authoring", digest: "Fake 编辑示例", markdown: "## 编辑模式\n\n这是一篇通过 T3 Markdown 模型载入的文章。", articleTypeId: 1, articleType: { id: 1, name: "工程笔记", imageUrl: null }, tagIds: [1], status: 1, support: 0, comment: 0, visited: 0, version: 1, createdAt: "2026-07-12T00:00:00Z", updatedAt: null }
+  let detail: ArticleDetail = { id: 42, author: { nickname: "原作者", avatarUrl: "" }, title: "受保护的富文本写作", slug: "guarded-authoring", digest: "Fake 编辑示例", markdown: "## 编辑模式\n\n这是一篇通过 T3 Markdown 模型载入的文章。", articleTypeId: 1, articleType: { id: 1, name: "工程笔记", imageUrl: null }, tagIds: [1], status: 1, support: 0, comment: 0, visited: 0, version: 1, createdAt: "2026-07-12T00:00:00Z", updatedAt: null }
+  let deleted = false
   const articles: AuthorArticleRepository = {
-    async detail() { return detail },
-    async list() { return { items: [detail], pageIndex: 0, pageSize: 100, totalItems: 1, totalPages: 1 } },
+    async detail() {
+      if (deleted) throw new Error("文章不存在")
+      return detail
+    },
+    async list() {
+      const items = deleted ? [] : [detail]
+      return { items, pageIndex: 0, pageSize: 100, totalItems: items.length, totalPages: items.length }
+    },
     async create(request: ArticleCreateRequest) {
       calls.articleWrites += 1
-      detail = { ...detail, id: nextArticleId, title: request.title, slug: request.slug, digest: request.digest, markdown: request.markdown, articleTypeId: request.articleTypeId, tagIds: [...request.tagIds], status: request.status, version: 1 }
+      deleted = false
+      const { nickname, avatarUrl } = session.user
+      detail = { ...detail, id: nextArticleId, author: { nickname, avatarUrl }, title: request.title, slug: request.slug, digest: request.digest, markdown: request.markdown, articleTypeId: request.articleTypeId, tagIds: [...request.tagIds], status: request.status, version: 1 }
       nextArticleId += 1
       return detail
     },
@@ -40,6 +60,20 @@ export function createFakeAuthorRepositories(): { readonly articles: AuthorArtic
       calls.articleWrites += 1
       detail = { ...detail, id: request.id, ...request.changes, markdown: request.changes.markdown ?? detail.markdown, articleTypeId: request.changes.articleTypeId ?? detail.articleTypeId, tagIds: request.changes.tagIds === undefined ? detail.tagIds : [...request.changes.tagIds], version: request.version + 1, updatedAt: "2026-07-12T00:00:00Z" }
       return detail
+    },
+    async publish({ version }) {
+      calls.articleWrites += 1
+      detail = { ...detail, status: 2, version: version + 1 }
+      return detail
+    },
+    async archive({ version }) {
+      calls.articleWrites += 1
+      detail = { ...detail, status: 3, version: version + 1 }
+      return detail
+    },
+    async delete() {
+      calls.articleWrites += 1
+      deleted = true
     },
     async uploadImage(file) {
       calls.uploads += 1
@@ -101,5 +135,9 @@ export function createFakeAuthorRepositories(): { readonly articles: AuthorArtic
     /** 按版本化删除目标中的标签标识移除 Fake 标签。 */
     async deleteTag(target) { calls.taxonomyWrites += 1; const index = tags.findIndex((item) => item.id === target.id); if (index >= 0) tags.splice(index, 1) },
   }
-  return { articles, taxonomy, calls }
+  const editorOptions: AuthorRuntime["editorOptions"] = {
+    async articleTypes() { return articleTypes.map(({ id, name }) => ({ id, name })) },
+    async tags() { return tags.map(({ id, name }) => ({ id, name })) },
+  }
+  return { articles, taxonomy, editorOptions, calls }
 }

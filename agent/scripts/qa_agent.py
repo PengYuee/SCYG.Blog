@@ -68,6 +68,11 @@ REQUIRED_TOPOLOGY_ENV: Final[tuple[str, ...]] = (
     "SCYG_BLOG_DB_PASSWORD",
     "SCYG_DATABASE_DSN",
     "SCYG_AUTH_JWT_SECRET",
+    "SCYG_GO_NETRC",
+    "SCYG_IAM_ISSUER",
+    "SCYG_IAM_ORIGIN",
+    "SCYG_IAM_KEYS_DIR",
+    "BLOG_TLS_DIR",
 )
 
 
@@ -81,6 +86,7 @@ def _subprocess_runner(label: str, command: tuple[str, ...], cwd: Path) -> Comma
             capture_output=True,
             text=True,
             encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             errors="replace",
             timeout=900,
             check=False,
@@ -98,6 +104,21 @@ def _subprocess_runner(label: str, command: tuple[str, ...], cwd: Path) -> Comma
         encoding = sys.stdout.encoding or "utf-8"
         print(output.encode(encoding, errors="replace").decode(encoding, errors="replace"))
     return CommandResult(completed.returncode, output)
+
+
+def compose_command(project: str) -> tuple[str, ...]:
+    return (
+        "docker",
+        "compose",
+        "-p",
+        project,
+        "-f",
+        "compose.yaml",
+        "-f",
+        "infrastructure/apisix/compose.https.yaml",
+        "-f",
+        "compose.qa.yaml",
+    )
 
 
 @final
@@ -120,32 +141,21 @@ class AgentQa:
         self.cleanup: Cleanup = cleanup or self._cleanup
         self.environment: dict[str, str] = environment or dict(os.environ)
         self.compose_project = f"scyg-agent-qa-{uuid.uuid4().hex[:12]}"
+        self.compose: tuple[str, ...] = compose_command(self.compose_project)
+        self.started: bool = False
 
     def _cleanup(self, mode: str) -> None:
         """Remove Compose resources when the full topology owns them."""
-        if mode != Mode.FULL or not self.tool_exists("docker"):
+        if mode != Mode.FULL or not self.started:
             return
-        result = self.runner(
-            "cleanup",
-            (
-                "docker",
-                "compose",
-                "-p",
-                self.compose_project,
-                "-f",
-                "compose.yaml",
-                "down",
-                "--volumes",
-                "--remove-orphans",
-            ),
-            self.root,
-        )
+        down = (*self.compose, "down", "--volumes", "--remove-orphans")
+        result = self.runner("cleanup", down, self.root)
         if result.returncode != 0:
             raise OSError(result.output or "docker compose cleanup failed")
 
     def _preflight(self, mode: Mode) -> bool:
         """Reject missing tools or topology inputs before a false success."""
-        required_tools = ("uv", "docker") if mode is Mode.FULL else ("uv",)
+        required_tools = ("uv", "docker", "node") if mode is Mode.FULL else ("uv",)
         missing_tools = tuple(tool for tool in required_tools if not self.tool_exists(tool))
         if missing_tools:
             print(f"T32 topology prerequisites: missing tool(s): {', '.join(missing_tools)}")
@@ -209,59 +219,7 @@ class AgentQa:
             else:
                 primary_failure = self._run_sequence(self._commands(mode))
                 if primary_failure is None and mode is Mode.FULL:
-                    primary_failure = self._run_sequence(
-                        (
-                            (
-                                "compose-config",
-                                (
-                                    "docker",
-                                    "compose",
-                                    "-p",
-                                    self.compose_project,
-                                    "-f",
-                                    "compose.yaml",
-                                    "config",
-                                    "--quiet",
-                                ),
-                            ),
-                            (
-                                "t32-topology",
-                                (
-                                    "docker",
-                                    "compose",
-                                    "-p",
-                                    self.compose_project,
-                                    "-f",
-                                    "compose.yaml",
-                                    "up",
-                                    "--build",
-                                    "--detach",
-                                    "--wait",
-                                    "--wait-timeout",
-                                    "120",
-                                ),
-                            ),
-                        ),
-                        self.root,
-                    )
-                    if primary_failure is None:
-                        primary_failure = self._run_sequence(
-                            (
-                                (
-                                    "integration-smoke",
-                                    (
-                                        "uv",
-                                        "run",
-                                        "--locked",
-                                        "--no-sync",
-                                        "python",
-                                        "scripts/integration_smoke.py",
-                                        "--compose-project",
-                                        self.compose_project,
-                                    ),
-                                ),
-                            )
-                        )
+                    primary_failure = self._topology()
         finally:
             try:
                 self.cleanup(mode.value)
@@ -282,6 +240,22 @@ class AgentQa:
             print("agent QA: PASS")
         return 0
 
+    def _topology(self) -> str | None:
+        smoke = (sys.executable, "-m", "scripts.integration_smoke", "--compose-project")
+        command = (*smoke, self.compose_project)
+        failure = self._run_sequence(
+            (("compose-config", (*command, "--check-config")),),
+        )
+        if failure:
+            return failure
+        self.started = True
+        up = (*self.compose, "up", "--build", "--detach", "--wait", "--wait-timeout", "120")
+        failure = self._run_sequence((("t32-topology", up),), self.root)
+        if failure:
+            return failure
+        print("请在弹出的 Edge 窗口中使用专用 IAM 验收账号登录。限时 3 分钟。", flush=True)
+        return self._run_sequence((("integration-smoke", command),))
+
 
 def _arguments(arguments: Sequence[str]) -> Mode:
     """Parse the small public CLI surface."""
@@ -296,6 +270,9 @@ def _arguments(arguments: Sequence[str]) -> Mode:
 def main(arguments: Sequence[str] | None = None) -> int:
     """Run the root-invoked Agent QA gate."""
     mode = _arguments(arguments or sys.argv[1:])
+    if mode is Mode.FULL and os.environ.get("SCYG_QA_CONFIRM") != "isolated":
+        message = "请先查看 task qa:agent:preview 并确认隔离验收范围"
+        raise SystemExit(message)
     return AgentQa(Path(__file__).resolve().parents[2]).run(mode)
 
 

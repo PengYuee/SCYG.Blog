@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from "vue"
 import { RouterLink, useRoute } from "vue-router"
 import { MdCatalog, type MdHeadingId } from "md-editor-v3"
 import MarkdownRenderer from "@/components/article/MarkdownRenderer.vue"
+import ArticleByline from "@/components/article/ArticleByline.vue"
 import PublicLayout from "@/layouts/PublicLayout.vue"
 import { useApiServices } from "@/request/api-services"
 import { HttpRequestError } from "@/request/http-error"
@@ -157,6 +158,7 @@ watch(requestedArticleId, () => { void loadArticle() }, { immediate: true })
             </nav>
             <h1 class="article-title">{{ state.article.title }}</h1>
             <div class="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-text-secondary">
+              <ArticleByline :author="state.article.author" />
               <span class="inline-flex items-center gap-2"><CalendarDaysIcon class="size-4" aria-hidden="true" /><time :datetime="state.article.createdAt">{{ formatArticleDate(state.article.createdAt) }}</time></span>
               <span class="inline-flex items-center gap-2"><EyeIcon class="size-4" aria-hidden="true" />{{ state.article.visited }} 次阅读</span>
               <span v-if="state.article.updatedAt && formatArticleDate(state.article.updatedAt) !== formatArticleDate(state.article.createdAt)">更新于 {{ formatArticleDate(state.article.updatedAt) }}</span>

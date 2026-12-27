@@ -14,7 +14,7 @@ func Test_OpenAPI_operation_policy_matrix(t *testing.T) {
 	document := loadAuthoritativeSpec(t)
 	all := operations(document)
 	public := map[string]struct{}{
-		"login": {}, "listArticles": {}, "getArticle": {},
+		"Login": {}, "AuthCallback": {}, "listArticles": {}, "getArticle": {},
 		"listPublicArticleTypes": {}, "getPublicArticleType": {}, "listPublicTags": {},
 		"getPublicTag": {}, "getArticleImageMedia": {}, "agentPublicSession": {},
 	}
@@ -42,37 +42,92 @@ func Test_OpenAPI_operation_policy_matrix(t *testing.T) {
 			case "agentPublicSearch":
 				assertSecurityAlternatives(t, operation, []string{"PublicSearchBearerAuth"})
 			case "agentGet", "agentEvents", "agentCancel":
-				assertSecurityAlternatives(t, operation, []string{"bearerAuth", "PublicSearchBearerAuth"})
+				assertSecurityAlternatives(t, operation, []string{"PublicSearchBearerAuth", "sessionCookie"})
 			default:
 				if operation.Security != nil {
-					t.Fatalf("%s must inherit top-level bearer security", label)
+					t.Fatalf("%s must inherit top-level session cookie security", label)
 				}
 			}
 			assertProblemResponse(t, operation, "401")
+			// 会话内省或存储不可用时，认证中间件在内容处理器之前拒绝请求。
+			if !slices.Contains(operation.Tags, "Agent") && !slices.Contains(operation.Tags, "Auth") {
+				assertProblemResponse(t, operation, "503")
+			}
 		}
-		if isWrite && operation.OperationID != "login" && !slices.Contains(operation.Tags, "Agent") {
+		if isConditional && slices.Contains(operation.Tags, "Articles") {
+			// 版本匹配仍可能因文章当前状态拒绝，不能只声明 412。
+			assertProblemResponse(t, operation, "409")
+		}
+		if isWrite && !slices.Contains(operation.Tags, "Agent") {
 			assertProblemResponse(t, operation, "403")
 		}
 		assertConditionalPolicy(t, operation, isConditional)
 	}
 }
 
-func Test_OpenAPI_bearer_security_contract(t *testing.T) {
+func Test_OpenAPI_session_cookie_and_anonymous_bearer_security_contract(t *testing.T) {
 	document := loadAuthoritativeSpec(t)
 	if document.Components == nil || len(document.Components.SecuritySchemes) != 2 {
-		t.Fatal("components must declare author and public search bearer schemes")
+		t.Fatal("components must declare Blog session and public search schemes")
 	}
-	for _, name := range []string{"bearerAuth", "PublicSearchBearerAuth"} {
-		ref := document.Components.SecuritySchemes[name]
-		if ref == nil || ref.Value == nil || ref.Value.Type != "http" || ref.Value.Scheme != "bearer" {
-			t.Fatalf("security scheme %s must use HTTP bearer", name)
-		}
+	cookie := document.Components.SecuritySchemes["sessionCookie"]
+	if cookie == nil || cookie.Value == nil || cookie.Value.Type != "apiKey" || cookie.Value.In != "cookie" || cookie.Value.Name != "__Host-blog-session" {
+		t.Fatal("Blog authentication must use the host-only session selector cookie")
+	}
+	public := document.Components.SecuritySchemes["PublicSearchBearerAuth"]
+	if public == nil || public.Value == nil || public.Value.Type != "http" || public.Value.Scheme != "bearer" {
+		t.Fatal("public search must use HTTP bearer")
 	}
 	if len(document.Security) != 1 || len(document.Security[0]) != 1 {
-		t.Fatal("top-level security must require bearerAuth")
+		t.Fatal("top-level security must require exactly one scheme")
 	}
-	if _, exists := document.Security[0]["bearerAuth"]; !exists {
-		t.Fatal("top-level security must require bearerAuth")
+	if scopes, exists := document.Security[0]["sessionCookie"]; !exists || len(scopes) != 0 {
+		t.Fatal("top-level security must require sessionCookie")
+	}
+}
+
+// TestExpectedUserHeaderPolicy 共享任务允许匿名访问，其他正式业务路径必须声明预期用户。
+func TestExpectedUserHeaderPolicy(t *testing.T) {
+	document := loadAuthoritativeSpec(t)
+	for name, required := range map[string]bool{"ExpectedUser": true, "RunExpectedUser": false} {
+		schema := parameterSchema(t, document, name)
+		param := document.Components.Parameters[name].Value
+		if param.In != openapi3.ParameterInHeader || param.Name != "X-Expected-User-Id" || param.Required != required ||
+			schema.Pattern != `^[0-9a-f]{32}$` || schema.VisitJSON("abcdef0123456789abcdef0123456789") != nil {
+			t.Fatalf("%s must declare the local user ID header, required=%t", name, required)
+		}
+	}
+	for path, item := range document.Paths.Map() {
+		var want string
+		switch {
+		case strings.HasPrefix(path, "/api/v1/manage/"), strings.HasPrefix(path, "/api/v1/ai/"),
+			path == "/api/v1/article-images/{imageId}", path == "/api/v1/runs/{runId}/resume":
+			want = "#/components/parameters/ExpectedUser"
+		case strings.HasPrefix(path, "/api/v1/runs/"):
+			want = "#/components/parameters/RunExpectedUser"
+		}
+		assertExpectedUserHeader(t, path, item.Parameters, want)
+		// 操作级参数可以覆盖路径级定义，不能用它改变同一路径的身份条件。
+		for method, operation := range item.Operations() {
+			assertExpectedUserHeader(t, method+" "+path, operation.Parameters, "")
+		}
+	}
+}
+
+func assertExpectedUserHeader(t *testing.T, label string, params openapi3.Parameters, want string) {
+	t.Helper()
+	found := false
+	for _, ref := range params {
+		if ref.Value.In != openapi3.ParameterInHeader || !strings.EqualFold(ref.Value.Name, "X-Expected-User-Id") {
+			continue
+		}
+		if found || want == "" || ref.Ref != want {
+			t.Fatalf("%s: unexpected X-Expected-User-Id parameter %q, want %q", label, ref.Ref, want)
+		}
+		found = true
+	}
+	if want != "" && !found {
+		t.Fatalf("%s: missing path parameter %s", label, want)
 	}
 }
 

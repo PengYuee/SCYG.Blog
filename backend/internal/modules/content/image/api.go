@@ -118,34 +118,11 @@ func (policy Policy) PendingTTL() time.Duration { return policy.valid().pendingT
 // OrphanGrace returns the orphan-image grace interval.
 func (policy Policy) OrphanGrace() time.Duration { return policy.valid().orphanGrace }
 
-// ReferenceKeys is opaque to application callers except for image-owned operations.
-type ReferenceKeys struct{ keys []StorageKey }
-
-// ParseReferenceKeys validates and deduplicates article image keys.
-func ParseReferenceKeys(raw []string) (ReferenceKeys, error) {
-	result := ReferenceKeys{keys: make([]StorageKey, 0, len(raw))}
-	seen := make(map[string]struct{}, len(raw))
-	for _, value := range raw {
-		key, err := NewStorageKey(value)
-		if err != nil {
-			return ReferenceKeys{}, &Error{Code: CodeValidation, Cause: ErrInvalidReference}
-		}
-		if _, exists := seen[key.String()]; !exists {
-			seen[key.String()] = struct{}{}
-			result.keys = append(result.keys, key)
-		}
-	}
-	return result, nil
-}
-func (keys ReferenceKeys) empty() bool { return len(keys.keys) == 0 }
-
-// Empty reports whether no image references were supplied.
-func (keys ReferenceKeys) Empty() bool { return keys.empty() }
-
-// PreparedReferences contains only image-owned references prepared for a transaction.
+// PreparedReferences contains only changed keys. All additions have passed Blob preflight.
 type PreparedReferences struct {
-	keys  ReferenceKeys
-	owner ImageOwnerID
+	keys    []StorageKey
+	removed map[StorageKey]struct{}
 }
 
-func (prepared PreparedReferences) empty() bool { return prepared.keys.empty() }
+// Changed includes removal of the last image, even when there are no additions.
+func (prepared PreparedReferences) Changed() bool { return len(prepared.keys) != 0 }

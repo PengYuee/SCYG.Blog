@@ -15,6 +15,10 @@ const (
 	causationIDKey              = "causation_id"
 	traceIDKey                  = "trace_id"
 	spanIDKey                   = "span_id"
+	userIDKey                   = "user_id"
+	userSourceKey               = "user_source"
+	loginStageKey               = "login_stage"
+	loginResultKey              = "login_stage_result"
 	runIDKey                    = "run_id"
 	contentScopeKey             = "content_scope"
 	sseHasCursorKey             = "sse_has_cursor"
@@ -42,10 +46,35 @@ type TraceFields struct {
 type fields struct {
 	request      RequestFields
 	trace        TraceFields
+	userID       string
+	loginStage   string
+	loginResult  string
 	runID        string
 	contentScope string
 	sseHasCursor bool
 	sseEndReason string
+}
+
+// WithBlogUser 仅在验证正式作者凭据后调用，匿名会话不具有正式用户编号。
+func WithBlogUser(ctx context.Context, id string) context.Context {
+	current := fieldsFromContext(ctx)
+	current.userID = id
+	return context.WithValue(ctx, fieldsKey, current)
+}
+
+// WithLoginFailure 只附加登录阶段和该阶段的固定失败分类，不记录回调参数或错误原文。
+func WithLoginFailure(ctx context.Context, stage, result string) context.Context {
+	switch {
+	case (stage == "callback_query" || stage == "callback_binding") && result == "invalid",
+		stage == "callback_complete" && (result == "invalid" || result == "denied" || result == "exchange" || result == "unavailable"),
+		stage == "old_session_cleanup" && result == "failed":
+		current := fieldsFromContext(ctx)
+		current.loginStage = stage
+		current.loginResult = result
+		return context.WithValue(ctx, fieldsKey, current)
+	default:
+		return ctx
+	}
 }
 
 // WithAgentRun 仅在 Agent 已验证所有者且 Blog 已核对内容范围后调用。
@@ -57,6 +86,9 @@ func WithAgentRun(ctx context.Context, runID, contentScope string) context.Conte
 	current := fieldsFromContext(ctx)
 	current.contentScope = contentScope
 	current.runID = runID
+	if contentScope == "public" {
+		current.userID = ""
+	}
 	return context.WithValue(ctx, fieldsKey, current)
 }
 
@@ -116,6 +148,12 @@ func ContextAttrs(ctx context.Context) []slog.Attr {
 		if attr.Value.String() != "" && !SensitiveHTTPValue(attr.Value.String()) {
 			attrs = append(attrs, attr)
 		}
+	}
+	if current.userID != "" {
+		attrs = append(attrs, slog.String(userSourceKey, "blog"), slog.String(userIDKey, current.userID))
+	}
+	if current.loginStage != "" {
+		attrs = append(attrs, slog.String(loginStageKey, current.loginStage), slog.String(loginResultKey, current.loginResult))
 	}
 	if current.runID != "" {
 		attrs = append(attrs, slog.String(runIDKey, current.runID))

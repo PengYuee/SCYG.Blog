@@ -49,7 +49,7 @@ func (handler *Handler) ListManageTags(ctx context.Context, request generated.Li
 	if request.Params.Q != nil {
 		query.Name = *request.Params.Q
 	}
-	result, err := handler.taxonomy.ListTags(requestContext(ctx), query)
+	result, err := handler.taxonomy.ListManageTags(requestContext(ctx), query)
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content"
 )
 
 // Clock supplies deterministic UTC domain time.
@@ -11,7 +13,9 @@ type Clock interface{ Now() time.Time }
 
 // ArticleDraft contains parsed values needed to create an article draft.
 type ArticleDraft struct {
-	ID            ArticleID
+	ID ArticleID
+	// AuthorID is the local creator, not a field supplied by the client.
+	AuthorID      content.AuthorID
 	ArticleTypeID ArticleTypeID
 	Title         Title
 	Slug          Slug
@@ -33,6 +37,7 @@ type ArticleRevision struct {
 // Article is the consistency boundary for content lifecycle and tag membership.
 type Article struct {
 	id            ArticleID
+	authorID      content.AuthorID
 	articleTypeID ArticleTypeID
 	title         Title
 	slug          Slug
@@ -66,7 +71,7 @@ func NewArticle(draft ArticleDraft, status Status, clock Clock) (*Article, error
 	if err != nil {
 		return nil, err
 	}
-	return &Article{id: draft.ID, articleTypeID: draft.ArticleTypeID, title: draft.Title, slug: draft.Slug, digest: draft.Digest, content: draft.Content, status: status, tagIDs: tags, version: initialVersion(), createdAt: now, modifiedAt: now}, nil
+	return &Article{id: draft.ID, authorID: draft.AuthorID, articleTypeID: draft.ArticleTypeID, title: draft.Title, slug: draft.Slug, digest: draft.Digest, content: draft.Content, status: status, tagIDs: tags, version: initialVersion(), createdAt: now, modifiedAt: now}, nil
 }
 
 // Revise atomically updates editable values when expected version is current.
@@ -184,6 +189,9 @@ func (article *Article) sameRevision(revision ArticleRevision, tags []TagID) boo
 
 // ID returns the article identifier.
 func (article *Article) ID() ArticleID { return article.id }
+
+// AuthorID returns the original creator, unchanged by subsequent edits.
+func (article *Article) AuthorID() content.AuthorID { return article.authorID }
 
 // ArticleTypeID returns the associated article type identifier.
 func (article *Article) ArticleTypeID() ArticleTypeID { return article.articleTypeID }

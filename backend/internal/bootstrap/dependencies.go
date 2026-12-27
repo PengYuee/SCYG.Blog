@@ -69,7 +69,7 @@ type Options struct {
 	DisableConfigEnvironment bool
 	// LogWriter 接收结构化日志。
 	LogWriter io.Writer
-	// Authorizer 是测试可注入策略；生产 nil 即 DenyAll。
+	// Authorizer 可替换内容策略；默认按本次请求的可信主体授权。
 	Authorizer content.Authorizer
 	// LifecycleObserver 接收 App 实际完成的关闭事实；生产可省略。
 	LifecycleObserver LifecycleObserver

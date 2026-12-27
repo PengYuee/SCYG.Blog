@@ -23,7 +23,7 @@ func Test_ArticleImages_defaults_are_immutable_and_safe(t *testing.T) {
 		t.Fatal(err)
 	}
 	images := cfg.ArticleImages()
-	if images.Directory() != "data/article-images" || images.PendingTTL() != 24*time.Hour || images.OrphanGrace() != 24*time.Hour || images.CleanupInterval() != time.Hour || images.UploadRequestBytes() != 6<<20 || images.MaxFileBytes() != 5<<20 || images.MaxPixels() != 25_000_000 || images.MaxDimension() != 8192 || images.DevelopmentAuthorID() != "" {
+	if images.Directory() != "data/article-images" || images.PendingTTL() != 24*time.Hour || images.OrphanGrace() != 24*time.Hour || images.CleanupInterval() != time.Hour || images.UploadRequestBytes() != 6<<20 || images.MaxFileBytes() != 5<<20 || images.MaxPixels() != 25_000_000 || images.MaxDimension() != 8192 {
 		t.Fatalf("unexpected article image defaults: %+v", images)
 	}
 	if reflect.TypeOf(images).NumField() == 0 {
@@ -39,7 +39,7 @@ func Test_ArticleImages_defaults_are_immutable_and_safe(t *testing.T) {
 func Test_ArticleImages_file_loads_exact_values_without_leaking_sensitive_fields(t *testing.T) {
 	// Given
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	yaml := "article_images:\n  directory: ./private/images\n  pending_ttl: 25h\n  orphan_grace: 26h\n  cleanup_interval: 30m\n  upload_request_bytes: 7000000\n  max_file_bytes: 5000000\n  max_pixels: 24000000\n  max_dimension: 8000\n  development_author_id: " + developmentAuthorSentinel + "\n"
+	yaml := "article_images:\n  directory: ./private/images\n  pending_ttl: 25h\n  orphan_grace: 26h\n  cleanup_interval: 30m\n  upload_request_bytes: 7000000\n  max_file_bytes: 5000000\n  max_pixels: 24000000\n  max_dimension: 8000\niam:\n  keys_dir: " + developmentAuthorSentinel + "\n"
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,8 @@ func Test_ArticleImages_file_loads_exact_values_without_leaking_sensitive_fields
 		t.Fatal(err)
 	}
 	images := cfg.ArticleImages()
-	if images.Directory() != "private/images" || images.PendingTTL() != 25*time.Hour || images.CleanupInterval() != 30*time.Minute || images.UploadRequestBytes() != 7_000_000 || images.DevelopmentAuthorID() != developmentAuthorSentinel {
+	dir, err := cfg.IAM().KeysDir()
+	if err != nil || images.Directory() != "private/images" || images.PendingTTL() != 25*time.Hour || images.CleanupInterval() != 30*time.Minute || images.UploadRequestBytes() != 7_000_000 || dir != filepath.Join(filepath.Dir(path), developmentAuthorSentinel) {
 		t.Fatalf("unexpected values")
 	}
 	for _, output := range []string{cfg.String(), fmt.Sprintf("%+v", cfg)} {
@@ -71,6 +72,7 @@ func Test_ArticleImages_rejects_invalid_security_values(t *testing.T) {
 		{"zero pixels", "article_images:\n  max_pixels: 0\n", "article_images.max_pixels"},
 		{"zero dimension", "article_images:\n  max_dimension: 0\n", "article_images.max_dimension"},
 		{"invalid author", "article_images:\n  development_author_id: invalid\n", "article_images.development_author_id"},
+		{"development author", "article_images:\n  development_author_id: " + developmentAuthorSentinel + "\n", "article_images.development_author_id"},
 		{"production author", "app:\n  env: production\nauth:\n  jwt_secret: production-test-secret-012345678901234567890123\narticle_images:\n  development_author_id: " + developmentAuthorSentinel + "\n", "article_images.development_author_id"},
 		{"test author", "app:\n  env: test\narticle_images:\n  development_author_id: " + developmentAuthorSentinel + "\n", "article_images.development_author_id"},
 	}
@@ -81,6 +83,12 @@ func Test_ArticleImages_rejects_invalid_security_values(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err := config.Load(config.Options{File: path, DisableEnvironment: true})
+			if testCase.field == "article_images.development_author_id" {
+				if err == nil || !strings.Contains(err.Error(), "development_author_id") {
+					t.Fatalf("已移除的固定作者配置未被拒绝：%v", err)
+				}
+				return
+			}
 			var validationErr *config.ValidationError
 			if !errors.As(err, &validationErr) || validationErr.Field != testCase.field {
 				t.Fatalf("err=%v", err)

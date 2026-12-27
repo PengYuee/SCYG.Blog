@@ -27,6 +27,7 @@ const createTestRouter = async (path = "/"): Promise<Router> => {
 /** 创建一条完整只读文章摘要 fixture。 */
 const article = (id: number): ArticleSummary => ({
   id,
+  author: { nickname: `作者 ${id}`, avatarUrl: "" },
   title: `文章 ${id}`,
   slug: `article-${id}`,
   digest: `第 ${id} 篇文章摘要`,
@@ -34,7 +35,7 @@ const article = (id: number): ArticleSummary => ({
   articleTypeId: 1,
   articleType: { id: 1, name: "前端", imageUrl: null },
   tagIds: [1],
-  status: 1,
+  status: 2,
   support: 2,
   comment: 3,
   visited: 4,
@@ -222,6 +223,8 @@ describe("T6 public desktop primitives", () => {
     expect(layout.get('[data-testid="hero-fallback"]').attributes("role")).toBe("img")
     expect(section.get('[data-testid="article-grid"]').classes()).toContain("blog-card-grid")
     expect(section.findAll("article")).toHaveLength(3)
+    expect(section.findAll("article [title]").map(item => item.text())).toEqual(["作者 1", "作者 2", "作者 3"])
+    expect(section.find("article img").exists()).toBe(false)
     layout.unmount()
     section.unmount()
   })

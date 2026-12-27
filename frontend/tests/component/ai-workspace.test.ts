@@ -1,21 +1,21 @@
 import { flushPromises, mount } from "@vue/test-utils"
 import { createMemoryHistory, createRouter } from "vue-router"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import AiWorkspace from "@/components/ai/AiWorkspace.vue"
 import { apiServicesKey, createApiServices } from "@/request/api-services"
-import { authSessionKey, type AuthSessionController } from "@/services/auth-session"
 import { HttpRequestError } from "@/request/http-error"
 import type { HttpTransport } from "@/request/transport"
-import { authorTabSubject, clearAuthorAiState, saveTabState } from "@/services/ai-session-state"
+import { clearAuthorAiState, saveTabState, setAuthorAiUser } from "@/services/ai-session-state"
 import AiArticlePicker from "@/components/ai/AiArticlePicker.vue"
 import type { ArticleDetail } from "@/types/article"
-const article: ArticleDetail = { id: 1, title: "私有候选 A", slug: "a", digest: "私有摘要", markdown: "正文", articleTypeId: 1, articleType: { id: 1, name: "分类", imageUrl: null }, tagIds: [], status: 1, support: 0, comment: 0, visited: 0, version: 1, createdAt: "2026-10-10T00:00:00Z", updatedAt: null }
-const session = { accessToken: "author-token", tokenType: "Bearer" as const, expiresAt: "2099-01-01T00:00:00Z" }
-const auth: AuthSessionController = { restore: () => ({ kind: "authenticated", session }), login: async () => session, logout: () => ({ kind: "anonymous" }), currentState: () => ({ kind: "authenticated", session }), accessToken: () => session.accessToken, handleUnauthorized: () => undefined }
+import { createFakeSession } from "../fixtures/fake-author"
+const article: ArticleDetail = { id: 1, author: { nickname: "原作者", avatarUrl: "" }, title: "私有候选 A", slug: "a", digest: "私有摘要", markdown: "正文", articleTypeId: 1, articleType: { id: 1, name: "分类", imageUrl: null }, tagIds: [], status: 1, support: 0, comment: 0, visited: 0, version: 1, createdAt: "2026-10-10T00:00:00Z", updatedAt: null }
+const userId = createFakeSession().user.id
+beforeEach(() => setAuthorAiUser(userId))
 afterEach(() => { clearAuthorAiState(); sessionStorage.clear(); vi.restoreAllMocks(); vi.useRealTimers() })
 describe("AI workspace operation recovery", () => {
   it.each(["write", "polish"])("恢复旧草稿后 %s 只提交自己的要求", async (capability) => {
-    const key = `scyg.ai.author.${authorTabSubject(session.accessToken)}.workspace`
+    const key = `scyg.ai.author.${userId}.workspace`
     saveTabState(key, { form: {
       capability: "search", topic: "夜航", query: "", maxResults: 5, content: "原文", message: "",
       requirements: "保留数字", requestRequirements: true, referenceMode: "manual", referenceQuery: "", referenceIds: [],
@@ -23,7 +23,7 @@ describe("AI workspace operation recovery", () => {
     const client: HttpTransport = { get: vi.fn(), post: vi.fn(async () => { throw new HttpRequestError("网络中断", undefined, "NETWORK", undefined) }), patch: vi.fn(), delete: vi.fn() }
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/author/ai", component: { template: "<div />" } }] })
     await router.push("/author/ai")
-    const wrapper = mount(AiWorkspace, { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: createApiServices(client, "https://blog.test"), [authSessionKey]: auth } } })
+    const wrapper = mount(AiWorkspace, { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: createApiServices(client, "https://blog.test") } } })
     await wrapper.get('input[value="write"]').setValue(true)
     expect(wrapper.get("textarea").element.value).toBe("")
     await wrapper.get('input[type="checkbox"]').setValue(false)
@@ -39,7 +39,7 @@ describe("AI workspace operation recovery", () => {
     const client: HttpTransport = { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/author/ai", component: { template: "<div />" } }] })
     await router.push("/author/ai")
-    const options = { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: createApiServices(client, "https://blog.test"), [authSessionKey]: auth } } }
+    const options = { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: createApiServices(client, "https://blog.test") } } }
     let wrapper = mount(AiWorkspace, options)
     await wrapper.get('input[value="write"]').setValue(true)
     await wrapper.get('input[type="checkbox"]').setValue(true)
@@ -62,7 +62,7 @@ describe("AI workspace operation recovery", () => {
     const client: HttpTransport = { get: vi.fn(), post: vi.fn(async () => { throw new HttpRequestError("请求结果不明", undefined, "NETWORK", undefined) }), patch: vi.fn(), delete: vi.fn() }
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/author/ai", component: { template: "<div />" } }] })
     await router.push("/author/ai")
-    const options = { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: createApiServices(client, "https://blog.test"), [authSessionKey]: auth } } }
+    const options = { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: createApiServices(client, "https://blog.test") } } }
     let wrapper = mount(AiWorkspace, options)
     await wrapper.get("textarea").setValue("保留原始问题")
     await wrapper.get("form").trigger("submit")
@@ -75,6 +75,10 @@ describe("AI workspace operation recovery", () => {
     await flushPromises()
     const calls = vi.mocked(client.post).mock.calls
     expect(calls).toHaveLength(2)
+    for (const [path, , config] of calls) {
+      expect(path).toBe("/api/v1/ai/search")
+      expect(config).toMatchObject({ authPolicy: "author" })
+    }
     expect(calls[0]?.[1]).toEqual({ query: "保留原始问题", max_results: 5 })
     expect(calls[1]?.[1]).toEqual(calls[0]?.[1])
     const firstConfig = calls[0]?.[2]
@@ -88,7 +92,7 @@ describe("AI workspace operation recovery", () => {
     const client: HttpTransport = { get: vi.fn(), post: vi.fn(async () => { throw new HttpRequestError("繁忙", 429, "RATE_LIMITED", undefined, undefined, 2) }), patch: vi.fn(), delete: vi.fn() }
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/author/ai", component: { template: "<div />" } }] })
     await router.push("/author/ai")
-    const wrapper = mount(AiWorkspace, { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: createApiServices(client, "https://blog.test"), [authSessionKey]: auth } } })
+    const wrapper = mount(AiWorkspace, { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: createApiServices(client, "https://blog.test") } } })
     await wrapper.get("textarea").setValue("原问题")
     await wrapper.get("form").trigger("submit")
     await vi.advanceTimersByTimeAsync(0)
@@ -108,7 +112,7 @@ describe("AI workspace operation recovery", () => {
     const create = vi.spyOn(services.ai, "create").mockRejectedValue(new HttpRequestError("请求结果不明", undefined, "NETWORK", undefined))
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/author/ai", component: { template: "<div />" } }] })
     await router.push("/author/ai")
-    const options = { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: services, [authSessionKey]: auth } } }
+    const options = { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: services } } }
     let wrapper = mount(AiWorkspace, options)
     await wrapper.get("textarea").setValue("原草稿")
     await wrapper.get("form").trigger("submit")
@@ -145,11 +149,11 @@ describe("AI workspace operation recovery", () => {
     const services = createApiServices(client, "https://blog.test")
     vi.spyOn(services.article, "manageList").mockResolvedValue({ items: [article], totalItems: 1, totalPages: 1, pageIndex: 0, pageSize: 10 })
     const draft = { capability: "write", query: "私有搜索", maxResults: 5, topic: "私有主题", requirements: "私有要求", content: "私有正文", message: "私有问题", requestRequirements: false, referenceMode: "manual", referenceQuery: "私有关键词", referenceIds: [] }
-    const key = `scyg.ai.author.${authorTabSubject(session.accessToken)}.workspace`
+    const key = `scyg.ai.author.${userId}.workspace`
     saveTabState(key, { form: draft, lastRun: "private-run" })
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/author/ai", component: { template: "<div />" } }] })
     await router.push("/author/ai")
-    const wrapper = mount(AiWorkspace, { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: services, [authSessionKey]: auth } } })
+    const wrapper = mount(AiWorkspace, { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: services } } })
     await wrapper.getComponent(AiArticlePicker).findAll("button")[0]?.trigger("click")
     await flushPromises()
     expect(wrapper.text()).toContain("私有候选 A")
@@ -206,7 +210,7 @@ describe("AI workspace operation recovery", () => {
     const create = vi.spyOn(services.ai, "create").mockRejectedValue(new HttpRequestError("输入不合法", 400, "INVALID_INPUT", undefined))
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/author/ai", component: { template: "<div />" } }] })
     await router.push("/author/ai")
-    const wrapper = mount(AiWorkspace, { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: services, [authSessionKey]: auth } } })
+    const wrapper = mount(AiWorkspace, { props: { anonymous: false }, global: { plugins: [router], provide: { [apiServicesKey]: services } } })
     await wrapper.get("textarea").setValue("原输入")
     await wrapper.get("form").trigger("submit")
     await flushPromises()

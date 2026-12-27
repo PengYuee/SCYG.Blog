@@ -9,6 +9,8 @@ import (
 
 // Authorization actions understood by the article feature.
 const (
+	// ActionReadArticle 仅用于读取未删除的管理文章，不限制公开阅读。
+	ActionReadArticle    content.Action = "content.article.read"
 	ActionCreateArticle  content.Action = "content.article.create"
 	ActionReviseArticle  content.Action = "content.article.revise"
 	ActionPublishArticle content.Action = "content.article.publish"
@@ -88,6 +90,8 @@ type List struct {
 // Result is the protocol-neutral article read result.
 type Result struct {
 	ID, ArticleTypeID int64
+	// AuthorID 是创建者的本地用户 ID，仅用于内部关联署名。
+	AuthorID string
 	// ArticleTypeName and ArticleTypeImage are populated by the cross-feature response workflow.
 	ArticleTypeName                      string
 	ArticleTypeImage                     *string
@@ -106,10 +110,12 @@ type Page struct {
 	TotalPages   int
 }
 
-// PatchPreview contains the article state and image keys after patch replay.
+// PatchPreview contains one version-checked revision and its image inputs.
 type PatchPreview struct {
+	// Article is the exact revision to save.
 	Article *Article
-	Keys    []string
+	// PreviousKeys and Keys are populated only when the body changes.
+	PreviousKeys, Keys []string
 }
 
 // Dependencies supplies shared collaborators to the article service.

@@ -25,7 +25,7 @@ export const publicRoutes: readonly RouteRecordRaw[] = [
     path: "/login",
     name: "login",
     component: () => import("@/views/public/LoginView.vue"),
-    meta: { title: "登录", guestOnly: true },
+    meta: { title: "登录" },
   },
   { path: "/main", redirect: { path: "/" } },
   {

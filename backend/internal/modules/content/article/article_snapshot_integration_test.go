@@ -18,7 +18,7 @@ func TestArticleGetPostgresKeepsVersionContentAndTagsInOneSnapshot(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			fixture := openArticleIntegrationFixture(t)
 			ctx := context.Background()
-			created, err := fixture.service.Create(ctx, Create{Status: ArticleCreationStatusDraft, ArticleTypeID: fixture.typeID, Title: "Snapshot", Slug: "snapshot", Digest: "digest", Content: "old body", TagIDs: []int64{fixture.tagID}})
+			created, err := fixture.service.Create(ctx, Create{Status: ArticleCreationStatusDraft, ArticleTypeID: fixture.typeID, Title: "Snapshot", Slug: "snapshot", Digest: "digest", Content: "old body", TagIDs: []int64{fixture.tagID}}, fixture.author)
 			if err != nil {
 				t.Fatal(err)
 			}

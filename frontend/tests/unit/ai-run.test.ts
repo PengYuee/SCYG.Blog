@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { setActivePinia } from "pinia"
 import type { AgentRun } from "@/request/generated"
-import type { AiApi } from "@/request/api/ai"
+import { createAiApi, type AiApi } from "@/request/api/ai"
+import { configureAuthorAuth, SessionSuspendedError } from "@/request/auth-policy"
+import { configureHttp, http } from "@/request/http"
 import { createAiRun, type AiRunController } from "@/services/ai-run"
+import { clearAuthorAiState } from "@/services/ai-session-state"
 import { HttpRequestError } from "@/request/http-error"
 import { ApiParseError } from "@/types/api"
+import { authFixture, blogSession } from "./auth-fixture"
 const run: AgentRun = { runId: "run-safe", status: "running", capability: "write", recipeId: "writing-v1", recipeVersion: "v1", createdAt: "2026-10-10T00:00:00Z", updatedAt: "2026-10-10T00:00:00Z", streamUrl: "/api/v1/runs/run-safe/events", pendingInteraction: null, failure: null, result: null }
 let controller: AiRunController | undefined
 const storage = new Map<string, string>()
@@ -18,6 +23,70 @@ beforeEach(() => {
 })
 afterEach(() => { controller?.stop(); controller = undefined; vi.useRealTimers(); vi.unstubAllGlobals() })
 describe("AI authoritative lifecycle", () => {
+  it("复核暂停后同人只续读，真实 403 停止读取，两者均不重放未确认的取消", async () => {
+    const { controller: auth, me } = authFixture()
+    me.mockResolvedValue(blogSession(undefined, ["article.read", "ai.use"]))
+    await auth.restore()
+    configureAuthorAuth(auth.captureAuthor)
+    const serverUrl = "https://blog.test"
+    configureHttp({ serverUrl })
+    const fetcher = vi.fn(async (_request: Request) => Response.json(run))
+    vi.stubGlobal("fetch", fetcher)
+    try {
+      const service = createAiApi(http, serverUrl)
+      const initial = Promise.withResolvers<Parameters<AiApi["events"]>>()
+      const reconnected = Promise.withResolvers<Parameters<AiApi["events"]>>()
+      const subscriptions = [initial, reconnected]
+      const events = vi.fn<AiApi["events"]>(async (...args) => {
+        const [, , signal] = args
+        subscriptions.shift()?.resolve(args)
+        await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }))
+      })
+      service.events = events
+      storage.set("test", JSON.stringify({ pending: { kind: "cancel", key: crypto.randomUUID(), createdAt: Date.now() } }))
+      controller = createAiRun(service, "author", run.runId, "test")
+      const first = controller.connect()
+      const [, identity, signal, , emit] = await initial.promise
+      expect(identity).toBe("author")
+      const pending = Promise.withResolvers<ReturnType<typeof blogSession>>()
+      me.mockReturnValueOnce(pending.promise)
+      const checking = auth.restore("passive")
+      emit({ event: "message", cursor: "opaque:9", data: JSON.stringify({ event_id: "changed", run_id: run.runId }) })
+      await first
+      expect(signal.aborted).toBe(true)
+      expect(controller.state.error).toBeInstanceOf(SessionSuspendedError)
+      expect(controller.state.run).toEqual(run)
+      expect(fetcher).toHaveBeenCalledOnce()
+
+      pending.resolve(blogSession(undefined, ["article.read", "ai.use"]))
+      await checking
+      const resumed = controller.connect()
+      const [, resumedIdentity, resumedSignal, cursor] = await reconnected.promise
+      expect(resumedIdentity).toBe("author")
+      expect(cursor).toBe("opaque:9")
+      expect(controller.state.error).toBeNull()
+      expect(controller.state.pendingOperation).toBe("cancel")
+      expect(fetcher.mock.calls.map(([request]) => [request.method, request.url, request.credentials])).toEqual([
+        ["GET", "https://blog.test/api/v1/runs/run-safe", "same-origin"],
+        ["GET", "https://blog.test/api/v1/runs/run-safe", "same-origin"],
+      ])
+      fetcher.mockResolvedValueOnce(new Response("{}", { status: 403 }))
+      await expect(controller.refresh()).rejects.toMatchObject({ status: 403 })
+      await resumed
+      expect(resumedSignal.aborted).toBe(true)
+      expect(controller.state).toMatchObject({ run: null, pendingOperation: null, error: { status: 403 } })
+      expect(auth.currentState().kind).toBe("authenticated")
+      await controller.connect()
+      await controller.retryPending()
+      expect(fetcher).toHaveBeenCalledTimes(3)
+      expect(events).toHaveBeenCalledTimes(2)
+    } finally {
+      delete http.defaults.baseURL
+      configureAuthorAuth(() => ({ expectedUserId: blogSession().user.id, onUnauthorized: vi.fn() }))
+      clearAuthorAiState()
+      setActivePinia(undefined)
+    }
+  })
   it("deep link reads before subscribing; leaving never sends cancel", async () => {
     const service = api()
     controller = createAiRun(service, "author", run.runId, "test")
@@ -194,7 +263,7 @@ describe("AI authoritative lifecycle", () => {
     expect(controller.state).toMatchObject({ pendingOperation: null, error: null })
     expect(controller.state.connection).toContain("手动重连")
   })
-  it("a stream interruption cannot hide an earlier forbidden snapshot at completion", async () => {
+  it("快照被拒后，迟到的断流不再触发补查或覆盖拒绝", async () => {
     const service = api()
     const forbidden = new HttpRequestError("forbidden", 403, "FORBIDDEN", undefined)
     const stream = Promise.withResolvers<void>()
@@ -208,7 +277,9 @@ describe("AI authoritative lifecycle", () => {
     expect(controller.state.error).toBe(forbidden)
     stream.reject(new TypeError("offline"))
     await connection
-    expect(controller.state.connection).toBe("任务已结束")
+    expect(controller.state.connection).toBe("任务不可访问，连接已停止")
+    expect(controller.state.run).toBeNull()
+    expect(service.get).toHaveBeenCalledTimes(2)
     expect(controller.state.error).toBe(forbidden)
   })
   it("a statusless local configuration error is not a temporary network error", async () => {
@@ -382,7 +453,26 @@ describe("AI authoritative lifecycle", () => {
     expect(service.get).toHaveBeenCalledTimes(2)
     expect(service.events).not.toHaveBeenCalled()
   })
-  it.each([400, 401, 404, 409].flatMap((status) => [503, undefined].map((recoveryStatus) => ({ status, recoveryStatus }))))("original SSE $status cannot become retryable after recovery $recoveryStatus", async ({ status, recoveryStatus }) => {
+  it.each([401, 403, 404].flatMap(status => (["author", "anonymous"] as const).map(auth => ({ status, auth }))))("$auth 订阅收到 $status 后清除旧快照，不再补查、重连或写入", async ({ status, auth }) => {
+    const service = api()
+    const denied = new HttpRequestError("denied", status, "DENIED", undefined)
+    vi.mocked(service.events).mockRejectedValue(denied)
+    controller = createAiRun(service, auth, run.runId, "test")
+    controller.state.original = "旧原文"
+    controller.state.interactionDrafts = { stage: "未提交" }
+    await controller.connect()
+    await vi.advanceTimersByTimeAsync(60000)
+    await controller.refresh()
+    await controller.connect(true)
+    await controller.mutate("cancel")
+    expect(controller.state).toMatchObject({ run: null, original: "", interactionDrafts: {}, activities: [], pendingOperation: null })
+    expect(controller.state.error).toBe(denied)
+    expect(service.get).toHaveBeenCalledExactlyOnceWith(run.runId, auth, expect.any(AbortSignal))
+    expect(service.events).toHaveBeenCalledOnce()
+    expect(vi.mocked(service.events).mock.calls[0]?.[1]).toBe(auth)
+    expect(service.cancel).not.toHaveBeenCalled()
+  })
+  it.each([400, 409].flatMap((status) => [503, undefined].map((recoveryStatus) => ({ status, recoveryStatus }))))("original SSE $status cannot become retryable after recovery $recoveryStatus", async ({ status, recoveryStatus }) => {
     const service = api()
     vi.mocked(service.events).mockRejectedValue(new HttpRequestError("original", status, "ORIGINAL", undefined))
     vi.mocked(service.get).mockResolvedValueOnce(run).mockRejectedValue(new HttpRequestError("recovery", recoveryStatus, "BUSY", undefined))
@@ -391,11 +481,13 @@ describe("AI authoritative lifecycle", () => {
     await vi.advanceTimersByTimeAsync(60000)
     expect(service.get).toHaveBeenCalledTimes(2)
     expect(service.events).toHaveBeenCalledOnce()
+    expect(vi.mocked(service.get).mock.calls.map(([, auth]) => auth)).toEqual(["author", "author"])
+    expect(vi.mocked(service.events).mock.calls[0]?.[1]).toBe("author")
     expect(controller.state.connection).toContain("手动重连")
   })
   it("nonretryable SSE still accepts an authoritative terminal snapshot", async () => {
     const service = api()
-    vi.mocked(service.events).mockRejectedValue(new HttpRequestError("gone", 404, "GONE", undefined))
+    vi.mocked(service.events).mockRejectedValue(new HttpRequestError("invalid request", 400, "INVALID", undefined))
     vi.mocked(service.get).mockResolvedValueOnce(run).mockResolvedValueOnce({ ...run, status: "succeeded" })
     controller = createAiRun(service, "author", run.runId, "test")
     await controller.connect()

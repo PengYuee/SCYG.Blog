@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { digestMarkdown, generateArticleSlug, purgeDataImages, useEditorDraft } from "@/composables/use-editor-draft"
 
+const author = { nickname: "原作者", avatarUrl: "" }
+
 describe("editor draft", () => {
   it("创建和更新在提交前按服务端规则去除标题首尾空白，不改写输入框", () => {
     const store = useEditorDraft()
@@ -51,7 +53,7 @@ describe("editor draft", () => {
       if (customized) store.updateSlug("first-guide")
       store.beginSave()
       store.finishSave({
-        id: 7, title: "First Guide", slug: "first-guide", digest: "", markdown: "正文",
+        id: 7, author, title: "First Guide", slug: "first-guide", digest: "正文", markdown: "正文",
         articleTypeId: 2, articleType: { id: 2, name: "开发", imageUrl: null }, tagIds: [],
         status: 1, support: 0, comment: 0, visited: 0, version: 1, createdAt: "2026-07-12T00:00:00Z", updatedAt: null,
       })
@@ -68,7 +70,7 @@ describe("editor draft", () => {
   it("maps the T3 article markdown model to create and patch requests", () => {
     // Given: T3 已解析的文章详情。
     const store = useEditorDraft()
-    store.load({ id: 42, title: "映射", slug: "mapping", digest: "旧摘要", markdown: "# 正文", articleTypeId: 3, articleType: { id: 3, name: "前端", imageUrl: null }, tagIds: [4], status: 1, support: 0, comment: 0, visited: 0, version: 1, createdAt: "2026-07-12T00:00:00Z", updatedAt: null })
+    store.load({ id: 42, author, title: "映射", slug: "mapping", digest: "旧摘要", markdown: "# 正文", articleTypeId: 3, articleType: { id: 3, name: "前端", imageUrl: null }, tagIds: [4], status: 1, support: 0, comment: 0, visited: 0, version: 1, createdAt: "2026-07-12T00:00:00Z", updatedAt: null })
 
     // When: 编辑器生成创建与局部更新模型。
     const create = store.toCreate()
@@ -85,7 +87,7 @@ describe("editor draft", () => {
     store.update({ title: "本地", slug: "local", markdown: "本地正文", articleTypeId: 1, tagIds: [] })
     store.beginSave()
 
-    store.finishSave({ id: 9, title: "服务端", slug: "server", digest: "摘要", markdown: "服务端正文", articleTypeId: 2, articleType: { id: 2, name: "开发", imageUrl: null }, tagIds: [3], status: 1, support: 0, comment: 0, visited: 0, version: 4, createdAt: "2026-07-12T00:00:00Z", updatedAt: null })
+    store.finishSave({ id: 9, author, title: "服务端", slug: "server", digest: "摘要", markdown: "服务端正文", articleTypeId: 2, articleType: { id: 2, name: "开发", imageUrl: null }, tagIds: [3], status: 1, support: 0, comment: 0, visited: 0, version: 4, createdAt: "2026-07-12T00:00:00Z", updatedAt: null })
 
     expect(store.draft).toMatchObject({ title: "服务端", slug: "server", markdown: "服务端正文", articleTypeId: 2, tagIds: [3] })
     expect(store.version).toBe(4)

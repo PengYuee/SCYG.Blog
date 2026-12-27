@@ -1,11 +1,13 @@
 import { flushPromises, mount } from "@vue/test-utils"
 import { createPinia } from "pinia"
-import { RouterView } from "vue-router"
+import { createMemoryHistory, createRouter, RouterView } from "vue-router"
 import { describe, expect, it } from "vitest"
 import { router } from "@/router"
 import { adminRoutes } from "@/router/modules/admin"
 import { authorRoutes } from "@/router/modules/author"
 import { publicRoutes } from "@/router/modules/public"
+import { authSessionKey } from "@/services/auth-session"
+import { createFakeSession } from "../fixtures/fake-author"
 
 /** 导航共享生产路由并等待懒加载组件稳定。 */
 async function navigate(path: string): Promise<void> {
@@ -30,8 +32,6 @@ describe("T9 production route contract", () => {
   it.each([
     ["/main", "/"],
     ["/article/42", "/articles/42"],
-    ["/writeBlog", "/author/articles/new"],
-    ["/writeBlog?id=42", "/author/articles/42/edit"],
     ["/articles?q=Vue&tagId=3", "/?q=Vue&tagId=3#home-results"],
     ["/ai/search", "/?mode=ai"],
     ["/ai/search/runs/public-run", "/?mode=ai&runId=public-run#home-results"],
@@ -40,6 +40,24 @@ describe("T9 production route contract", () => {
     await navigate(legacy)
     // Then: 跳转落到唯一规范地址。
     expect(router.currentRoute.value.fullPath).toBe(expected)
+  }, 15_000)
+
+  it.each([
+    ["/writeBlog", "/author/articles/new"],
+    ["/writeBlog?id=42", "/author/articles/42/edit"],
+  ])("旧写作地址 %s 仍映射到 %s，生产守卫拒绝访问", async (legacy, expected) => {
+    // 旧地址分流后，已登录但没有业务权限的账号由生产守卫送回首页。
+    const isolated = createRouter({ history: createMemoryHistory(), routes: [...authorRoutes, ...publicRoutes] })
+    await isolated.push(legacy)
+    expect(isolated.currentRoute.value.fullPath).toBe(expected)
+    await navigate("/")
+    const session = createFakeSession()
+    mount({ render: () => null }, { global: {
+      provide: { [authSessionKey]: { currentState: () => ({ kind: "authenticated", session }) } },
+      plugins: [router],
+    } })
+    await navigate(legacy)
+    expect(router.currentRoute.value.fullPath).toBe("/")
   }, 15_000)
 
   it("keeps an invalid legacy article id on a typed failure route", () => {

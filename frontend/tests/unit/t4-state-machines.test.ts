@@ -7,7 +7,7 @@ import type { ArticleDetail } from "@/types/article"
 
 /** 创建稳定文章测试数据。 */
 function article(id: number, category = 1, visited = 0): ArticleDetail {
-  return { id, title: `Title ${id}`, slug: `article-${id}`, digest: `Digest ${id}`, markdown: `Body ${id}`, articleTypeId: category, articleType: { id: category, name: "前端", imageUrl: null }, tagIds: [id + 10], status: 2, support: 0, comment: 0, visited, version: 1, createdAt: `2026-07-${String(id).padStart(2, "0")}T00:00:00Z`, updatedAt: null }
+  return { id, author: { nickname: "原作者", avatarUrl: "" }, title: `Title ${id}`, slug: `article-${id}`, digest: `Digest ${id}`, markdown: `Body ${id}`, articleTypeId: category, articleType: { id: category, name: "前端", imageUrl: null }, tagIds: [id + 10], status: 2, support: 0, comment: 0, visited, version: 1, createdAt: `2026-07-${String(id).padStart(2, "0")}T00:00:00Z`, updatedAt: null }
 }
 
 /** 创建只读分页结果。 */

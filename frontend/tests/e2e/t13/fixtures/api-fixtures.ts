@@ -1,26 +1,11 @@
 import type { Page, Request, Route } from "@playwright/test"
-import type { PublicArticleType, PublicTag } from "../../../../src/request/generated"
-
-type ApiArticle = {
-  readonly id: number
-  readonly title: string
-  readonly slug: string
-  readonly digest: string
-  readonly content: string
-  readonly articleTypeId: number
-  readonly articleType: { readonly id: number; readonly name: string; readonly image: string | null }
-  readonly tagIds: readonly number[]
-  readonly status: 2
-  readonly support: number
-  readonly comment: number
-  readonly visited: number
-  readonly version: number
-  readonly createdAt: string
-  readonly updatedAt: string | null
-}
+import type { Article, AuthSession, PublicArticleType, PublicTag, TaxonomyOption } from "../../../../src/request/generated"
+import { expectSessionRequest, installSession } from "../../session"
 
 /** 公共读取 fixture 的可控失败选项。 */
 export type ReadFixtureOptions = {
+  readonly session?: AuthSession | null
+  readonly afterLogin?: AuthSession
   readonly listStatus?: number
   readonly detailStatus?: number
   readonly detailMarkdown?: string
@@ -37,9 +22,9 @@ const mutationRecorders = new WeakMap<Page, MutationRecorder>()
 const page = <T>(items: readonly T[]) => ({ items, page: { number: 1, size: 20, totalItems: items.length, totalPages: items.length === 0 ? 0 : 1 } })
 
 /** 构造覆盖首页、列表与详情的确定性中文文章。 */
-const article = (id: number, content = "## 可复现正文\n\n这是用于生产端到端验证的安全中文内容。"):
-ApiArticle => ({
+export const article = (id: number, content = "## 可复现正文\n\n这是用于生产端到端验证的安全中文内容。"): Article => ({
   id,
+  author: { nickname: "原文作者", avatarUrl: "" },
   title: id === 101 ? "在 Edge 中验证中文博客的完整阅读体验" : `确定性文章 ${id}`,
   slug: `t13-article-${id}`,
   digest: "稳定摘要用于验证卡片网格、中文排版与资源边界。",
@@ -71,12 +56,28 @@ const tags = page([
 export async function installReadFixtures(pageInstance: Page, options: ReadFixtureOptions = {}): Promise<void> {
   // 先安装共享写阻断底线；较晚注册的专用 mock 优先，非 GET fallback 交给记录器。
   await installMutationRecorder(pageInstance)
+  await installSession(pageInstance, options.session, options.afterLogin)
   await pageInstance.route(apiPattern, async (route) => {
     if (route.request().method() !== "GET") {
       await route.fallback()
       return
     }
     const requestUrl = new URL(route.request().url())
+    if (requestUrl.pathname.startsWith("/api/v1/manage/")) await expectSessionRequest(route.request())
+    if (requestUrl.pathname === "/api/v1/manage/articles") {
+      await route.fulfill({ json: page(articles) })
+      return
+    }
+    if (requestUrl.pathname === "/api/v1/manage/articles/101") {
+      await route.fulfill({ json: article(101) })
+      return
+    }
+    if (requestUrl.pathname === "/api/v1/manage/options/article-types" || requestUrl.pathname === "/api/v1/manage/options/tags") {
+      const source = requestUrl.pathname.endsWith("/tags") ? tags : categories
+      const items = source.items.map(({ id, name }): TaxonomyOption => ({ id, name }))
+      await route.fulfill({ json: { items, page: { ...source.page, size: 100 } } })
+      return
+    }
     if (requestUrl.pathname === "/api/v1/articles") {
       await route.fulfill({ status: options.listStatus ?? 200, json: page(articles) })
       return

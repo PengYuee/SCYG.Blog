@@ -2,9 +2,9 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { z } from "zod"
 import { useRouter } from "vue-router"
+import { useLogoutLock } from "@/composables/use-write-navigation"
 import type { AgentRun } from "@/request/generated"
 import { useApiServices } from "@/request/api-services"
-import { useAuthSession } from "@/services/auth-session"
 import { ensureAnonymousSession, onAnonymousSessionChange, restoreAnonymousSession } from "@/services/anonymous-ai-session"
 import { authorTabSubject, onAuthorSessionChange, readTabState, saveTabState } from "@/services/ai-session-state"
 import { HttpRequestError } from "@/request/http-error"
@@ -13,14 +13,13 @@ import AiError from "@/components/ai/AiError.vue"
 const props = defineProps<{ anonymous: boolean }>()
 const router = useRouter()
 const api = useApiServices().ai
-const author = props.anonymous ? undefined : useAuthSession()
 const auth = props.anonymous ? "anonymous" : "author"
 const controller = new AbortController()
 let generation = 0
 const limits = reactive({ queryMaxChars: 2000, maxResults: 5 })
 const currentAnonymous = props.anonymous ? restoreAnonymousSession() : undefined
 if (currentAnonymous !== undefined) { limits.queryMaxChars = currentAnonymous.queryMaxChars; limits.maxResults = currentAnonymous.maxResults }
-const subject = props.anonymous ? currentAnonymous?.accessToken : authorTabSubject(author?.accessToken() ?? "")
+const subject = props.anonymous ? currentAnonymous?.accessToken : authorTabSubject()
 let storageKey = props.anonymous ? `scyg.ai.anonymous.${subject ?? 'new'}.workspace` : `scyg.ai.author.${subject}.workspace`
 type FormDraft = { capability: AgentRun["capability"]; query: string; maxResults: number; topic: string; requirements: string; polishRequirements: string; content: string; message: string; requestRequirements: boolean; referenceMode: "manual" | "search"; referenceQuery: string; referenceIds: number[] }
 const defaults: FormDraft = { capability: "search", query: "", maxResults: 5, topic: "", requirements: "", polishRequirements: "", content: "", message: "", requestRequirements: false, referenceMode: "manual", referenceQuery: "", referenceIds: [] }
@@ -45,6 +44,8 @@ const pending = ref(stored.pending)
 const invalidated = ref(false)
 const pendingExpired = computed(() => pending.value !== undefined && now.value - pending.value.createdAt >= 86400000)
 const busy = ref(false)
+// 创建成功后先清除 pending，再等待跳转；结果不明但尚未重试时也可退出。
+if (!props.anonymous) useLogoutLock(() => busy.value && pending.value !== undefined, "请等待创建请求结束后再退出")
 const error = ref<unknown>(null)
 const waitUntil = ref(stored.waitUntil ?? 0)
 const now = ref(Date.now())
@@ -84,6 +85,7 @@ function abandonExpiredCreate(): void {
 }
 async function submit(): Promise<void> {
   if (disabled.value || pendingExpired.value || (!pending.value && !validation.value)) return
+  const retrying = pending.value !== undefined
   busy.value = true
   error.value = null
   const own = generation
@@ -121,7 +123,9 @@ async function submit(): Promise<void> {
     error.value = failure
     if (failure instanceof HttpRequestError) {
       if (failure.status === 429 && failure.retryAfterSeconds !== undefined) waitUntil.value = Date.now() + failure.retryAfterSeconds * 1000
-      if (failure.status !== undefined && failure.status < 500 && failure.status !== 429) { pending.value = undefined; persist() }
+      // 身份复核拒绝的是本次重试，不能据此判断上次创建没有成功。
+      const unresolved = retrying && failure.status === 403
+      if (!unresolved && failure.status !== undefined && failure.status < 500 && failure.status !== 429) pending.value = undefined
     }
     persist()
   } finally { if (own === generation) busy.value = false }

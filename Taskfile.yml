@@ -41,9 +41,17 @@ tasks:
 
   qa:agent:
     desc: Run full Agent contract, quality, deployment and T32 topology gates
+    preconditions:
+      - sh: test "$SCYG_QA_CONFIRM" = isolated
+        msg: 先运行 task qa:agent:preview，确认隔离环境、模型费用和临时卷清理后设置 SCYG_QA_CONFIRM=isolated
     cmds:
       - task: qa:agent:prepare
       - cmd: uv run --locked --no-sync --project agent python agent/scripts/qa_agent.py --mode full
+
+  qa:agent:preview:
+    desc: 仅说明联合验收范围，不安装依赖、启动服务或访问网络
+    cmds:
+      - echo "准备依赖并运行静态门禁，构建独立 Compose 项目和空库，在 https://blog.localhost:8443 通过 Edge 登录 IAM，执行真实对话和写作两条模型任务并验证 SSE，结束后删除本次项目的临时卷。"
 
   qa:agent:static:
     desc: Run static Agent QA with strict dependency auditing

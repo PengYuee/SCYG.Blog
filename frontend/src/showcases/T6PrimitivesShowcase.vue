@@ -17,6 +17,7 @@ const tags: readonly Tag[] = [{ id: 1, name: "Vue 3" }, { id: 2, name: "TypeScri
 /** Showcase 文章 fixture，不表达产品级精确统计。 */
 const articles: readonly ArticleSummary[] = [1, 2, 3].map((id) => ({
   id,
+  author: { nickname: "作者", avatarUrl: "" },
   title: `桌面文章卡片原语 ${id}`,
   slug: `showcase-${id}`,
   digest: "用于验证中文标题、摘要、元数据、焦点和三列桌面网格的组件展示内容。",

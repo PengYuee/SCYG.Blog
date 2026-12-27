@@ -25,8 +25,9 @@ const verbs = { create: "创建", update: "修改", delete: "删除" }
 export function useAuthorTaxonomy(runtime: AuthorRuntime, selection?: Selection) {
   const api = runtime.taxonomy
   const ui = useUiStore()
-  const dictionary = useAuthorDictionary(api)
+  const dictionary = useAuthorDictionary(runtime)
   const { articleTypes, tags, load, refresh } = dictionary
+  const optionsOnly = computed(() => !runtime.access.taxonomy || !!dictionary.options.value)
   const action = shallowRef<Action>()
   const pending = ref(false)
   const readingArticle = ref(false)
@@ -36,7 +37,7 @@ export function useAuthorTaxonomy(runtime: AuthorRuntime, selection?: Selection)
   const checking = shallowRef<Conflict>()
   const unresolved = computed(() => checking.value ?? failedRead.value)
   const articleBusy = computed(() => readingArticle.value || !!selection?.busy())
-  const locked = computed(() => articleBusy.value || pending.value || !!failedRead.value)
+  const locked = computed(() => !runtime.access.taxonomy || articleBusy.value || pending.value || !!failedRead.value)
   const applying = computed(() => pending.value && !checking.value)
   const selectionLocked = computed(() => articleBusy.value || applying.value)
   const name = ref("")
@@ -86,15 +87,24 @@ export function useAuthorTaxonomy(runtime: AuthorRuntime, selection?: Selection)
     checking.value = { item, status, uncertain }
     const { kind } = item
     const label = labels[kind]
+    const submittedName = item.type === "create" ? unconfirmed[kind] : item.target.name
     let latest: AuthorTag | undefined
     try {
-      await refresh(kind)
+      if (!optionsOnly.value) await refresh(kind)
       if (!active) return
+      // 降权后只核对文章还能否选用原 ID，不推断字典写入结果或重开修改框。
+      if (optionsOnly.value) {
+        if (!selection || item.type === "create") return
+        const rows = await dictionary.refreshOptions(kind)
+        failedRead.value = rows.some(row => row.id === item.target.id)
+          ? undefined : { item, status, uncertain, submittedName }
+        return
+      }
       if (item.type !== "create") latest = await dictionary.resolve(kind, item.target, status === 412)
     } catch (error) {
       if (!active) return
       failedRead.value = {
-        item, status, uncertain, submittedName: item.type === "create" ? unconfirmed[kind] : item.target.name,
+        item, status, uncertain, submittedName,
         unauthenticated: error instanceof HttpRequestError && error.status === 401,
       }
       ui.showToast("error", `${label}状态刷新失败`, `无法获取${label}最新状态`)
@@ -129,7 +139,7 @@ export function useAuthorTaxonomy(runtime: AuthorRuntime, selection?: Selection)
   }
 
   async function retryRead() {
-    if (articleBusy.value || pending.value || !failedRead.value) return
+    if ((!selection && !runtime.access.taxonomy) || articleBusy.value || pending.value || !failedRead.value) return
     pending.value = true
     try {
       await reconcileConflict(failedRead.value)
@@ -190,6 +200,7 @@ export function useAuthorTaxonomy(runtime: AuthorRuntime, selection?: Selection)
         return
       }
       let reason = `${label}服务请求失败，请重试`
+      if (status === 403) reason = `没有${verb}${label}的权限`
       if (status === 409) reason = type === "delete" ? `该${label}仍被文章引用，无法删除` : `${label}名称已存在`
       ui.showToast("error", `${verb}${label}失败`, reason)
     } finally {
@@ -199,7 +210,7 @@ export function useAuthorTaxonomy(runtime: AuthorRuntime, selection?: Selection)
     }
   }
 
-  return { articleTypes, tags, load, dialog, pending, readingArticle, articleBusy, writing, applying, selectionLocked,
+  return { articleTypes, tags, options: dictionary.options, load, dialog, pending, readingArticle, articleBusy, writing, applying, selectionLocked,
     locked, failedRead, unresolved, retryRead, name, invalid, tooLong, control, open, close, submit }
 }
 

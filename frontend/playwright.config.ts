@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test"
+import { blogOrigin, httpsServer } from "./tests/e2e/https"
 
 /** 固定桌面视口集合，后续 E2E 任务必须复用且不得引入移动端项目。 */
 const desktopViewports = [
@@ -11,7 +12,7 @@ const desktopViewports = [
 const browserName = "edge"
 const browserUse = { channel: "msedge" as const }
 
-/** 开发验收复用真实认证守卫与受控 HTTP fixture；T13 生产验收由独立配置负责。 */
+/** 开发验收使用受控同源接口；T13 生产验收由独立配置负责。 */
 export default defineConfig({
   testDir: "./tests/e2e",
   testMatch: "**/*.spec.ts",
@@ -20,7 +21,7 @@ export default defineConfig({
   retries: 0,
   reporter: [["list"], ["html", { open: "never", outputFolder: "playwright-report" }]],
   use: {
-    baseURL: "http://127.0.0.1:4173",
+    baseURL: blogOrigin,
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
     ...browserUse,
@@ -29,10 +30,5 @@ export default defineConfig({
     name: `${browserName}-${name}`,
     use: { viewport: { width, height } },
   })),
-  webServer: {
-    command: "pnpm dev --mode development --host 127.0.0.1 --port 4173 --strictPort",
-    url: "http://127.0.0.1:4173/",
-    reuseExistingServer: false,
-    timeout: 60_000,
-  },
+  webServer: httpsServer("e2e"),
 })

@@ -2,13 +2,14 @@
 package rest
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/image"
-	identityauth "github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/auth"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/observability"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/transport/rest/apidocs"
 	contentrest "github.com/PengYuee/SCYG.Blog/backend/internal/transport/rest/content"
@@ -24,34 +25,57 @@ type Options struct {
 	ImagePolicy     image.Policy
 	Health          *observability.Health
 	DocsEnabled     bool
-	TokenVerifier   TokenVerifier
-	Login           *identityauth.LoginService
+	// Login 负责本站会话。
+	Login SessionService
+	// CheckPermissionSync 独立验证 IAM 内网同步调用。
+	CheckPermissionSync func(context.Context, string) error
+	// Profiles 只补充展示资料。
+	Profiles interface {
+		ProfileReader
+		contentrest.ArticleProfileReader
+	}
+	// Origin 是浏览器访问 Blog 的可信 HTTPS 源。
+	Origin string
+	// SettingsURL 是 IAM 个人设置入口。
+	SettingsURL string
+	// MaxAge 限制浏览器会话的最长有效期。
+	MaxAge time.Duration
 	// Agent is nil when the integration is disabled.
 	Agent *AgentOptions
 }
 
 // New constructs the REST route mount with explicit health, login, and token capabilities.
 func New(options Options) (func(*gin.Engine) error, error) {
-	handler, err := contentrest.NewHandler(options.ArticleQueries, options.ArticleCommands, options.ArticleDeleter, options.Taxonomy, options.Images, options.ImagePolicy)
+	handler, err := contentrest.NewHandler(options.ArticleQueries, options.ArticleCommands, options.ArticleDeleter, options.Taxonomy, options.Images, options.ImagePolicy, options.Profiles)
 	if err != nil {
 		return nil, err
 	}
-	loginHandler, err := NewLoginHandler(options.Login)
-	if err != nil {
-		return nil, err
+	if options.Login == nil || options.Profiles == nil || options.Origin == "" || options.MaxAge < time.Second {
+		return nil, errors.New("登录服务配置无效")
 	}
+	loginHandler := &loginHandler{service: options.Login, profiles: options.Profiles, settingsURL: options.SettingsURL, maxAge: int(options.MaxAge / time.Second)}
 	if options.Health == nil {
 		return nil, errors.New("健康检查为空")
 	}
 	return func(engine *gin.Engine) error {
-		if options.TokenVerifier != nil {
-			var public AnonymousVerifier
-			if options.Agent != nil && options.Agent.Public != nil {
-				public = options.Agent.Public.Tokens
+		var public AnonymousVerifier
+		if options.Agent != nil && options.Agent.Public != nil {
+			public = options.Agent.Public.Tokens
+		} else {
+			// 关闭的操作沿用真实路由，在浏览器认证前终止，不接管其他未匹配请求。
+			disabled := engine.Group("", func(ctx *gin.Context) {
+				WriteAgentProblem(ctx, http.StatusNotFound, "该 AI 功能未启用", "")
+			})
+			agentHandler{}.registerPublic(disabled)
+			if options.Agent == nil {
+				agentHandler{}.register(disabled)
 			}
-			engine.Use(OptionalBearerAuthentication(options.TokenVerifier, public))
 		}
-		engine.Use(RequireAuthenticatedRoute())
+		// 先注册独立的机器入口，不进入浏览器会话和匿名凭证分流。
+		if options.CheckPermissionSync != nil {
+			engine.GET("/internal/iam/permissions", permissionManifest(options.CheckPermissionSync))
+		}
+		engine.Use(authenticate(options.Login, public, options.Origin))
 		// 契约校验仅作用于生成路由，避免文档和健康端点被 OpenAPI 内容契约拦截。
 		generatedRoutes := engine.Group("")
 		if registerErr := handler.Register(generatedRoutes, loginHandler); registerErr != nil {

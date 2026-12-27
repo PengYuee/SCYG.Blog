@@ -1,0 +1,45 @@
+{
+  "application": "blog",
+  "permissions": [
+    {
+      "code": "article.read",
+      "name": "查看管理文章",
+      "description": "查看全站未删除文章的管理列表和详情，包括草稿、已发布和已归档文章。公开阅读无需此权限。"
+    },
+    {
+      "code": "article.create",
+      "name": "创建文章",
+      "description": "新建文章并保存草稿。创建时直接发布还需要发布文章权限。"
+    },
+    {
+      "code": "article.edit",
+      "name": "编辑文章",
+      "description": "修改全站可编辑文章的内容、图片、分类和标签。修改已发布文章立即生效，不含变更发布状态。"
+    },
+    {
+      "code": "article.publish",
+      "name": "发布文章",
+      "description": "将草稿发布，不含编辑文章权限。"
+    },
+    {
+      "code": "article.archive",
+      "name": "归档文章",
+      "description": "将已发布文章归档，归档后不可恢复。"
+    },
+    {
+      "code": "article.delete",
+      "name": "删除文章",
+      "description": "删除符合版本和状态要求的文章。"
+    },
+    {
+      "code": "taxonomy.manage",
+      "name": "管理分类和标签",
+      "description": "新增、修改和删除全站分类与标签。给文章选用已有项无需此权限。"
+    },
+    {
+      "code": "ai.use",
+      "name": "使用作者 AI",
+      "description": "使用作者搜索、写作、润色和问答，还需要查看管理文章权限。公共搜索无需此权限。"
+    }
+  ]
+}

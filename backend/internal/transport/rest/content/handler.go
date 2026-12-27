@@ -44,11 +44,13 @@ type ArticleDeleteService interface {
 // TaxonomyService 是分类和标签 REST 方法持有的最小能力。
 type TaxonomyService interface {
 	GetArticleType(context.Context, taxonomy.GetArticleType) (taxonomy.ArticleTypeResult, error)
-	ListArticleTypes(context.Context, taxonomy.ListArticleTypes) (taxonomy.ArticleTypePage, error)
+	ListManageArticleTypes(context.Context, taxonomy.ListArticleTypes) (taxonomy.ArticleTypePage, error)
+	ListArticleTypeOptions(context.Context, taxonomy.ListArticleTypes) (taxonomy.ArticleTypePage, error)
 	GetPublicArticleType(context.Context, taxonomy.GetPublicArticleType) (taxonomy.PublicArticleTypeResult, error)
 	ListPublicArticleTypes(context.Context, taxonomy.ListPublicArticleTypes) (taxonomy.PublicArticleTypePage, error)
 	GetTag(context.Context, taxonomy.GetTag) (taxonomy.TagResult, error)
-	ListTags(context.Context, taxonomy.ListTags) (taxonomy.TagPage, error)
+	ListManageTags(context.Context, taxonomy.ListTags) (taxonomy.TagPage, error)
+	ListTagOptions(context.Context, taxonomy.ListTags) (taxonomy.TagPage, error)
 	GetPublicTag(context.Context, taxonomy.GetPublicTag) (taxonomy.PublicTagResult, error)
 	ListPublicTags(context.Context, taxonomy.ListPublicTags) (taxonomy.PublicTagPage, error)
 	CreateArticleType(context.Context, taxonomy.CreateArticleType) (taxonomy.ArticleTypeResult, error)
@@ -68,6 +70,7 @@ type ArticleImageService interface {
 
 // Handler 将生成 DTO 适配为协议无关的内容服务。
 type Handler struct {
+	articleProfiles ArticleProfileReader
 	articleQueries  ArticleQueryService
 	articleCommands ArticleCommandService
 	articleDeleter  ArticleDeleteService
@@ -78,16 +81,19 @@ type Handler struct {
 }
 
 // NewHandler 构造严格的生成式传输适配器；每个能力接缝均不得为 nil。
-func NewHandler(articleQueries ArticleQueryService, articleCommands ArticleCommandService, articleDeleter ArticleDeleteService, taxonomy TaxonomyService, images ArticleImageService, imagePolicy image.Policy) (*Handler, error) {
-	if nilService(articleQueries) || nilService(articleCommands) || nilService(articleDeleter) || nilService(taxonomy) || nilService(images) {
+func NewHandler(articleQueries ArticleQueryService, articleCommands ArticleCommandService, articleDeleter ArticleDeleteService, taxonomy TaxonomyService, images ArticleImageService, imagePolicy image.Policy, articleProfiles ArticleProfileReader) (*Handler, error) {
+	if nilService(articleQueries) || nilService(articleCommands) || nilService(articleDeleter) || nilService(taxonomy) || nilService(images) || nilService(articleProfiles) {
 		return nil, errors.New("内容 REST 服务为空")
 	}
-	return &Handler{articleQueries: articleQueries, articleCommands: articleCommands, articleDeleter: articleDeleter, taxonomy: taxonomy, images: images, imagePolicy: imagePolicy, tempFiles: osRequestTempOperations{}}, nil
+	return &Handler{articleQueries: articleQueries, articleCommands: articleCommands, articleDeleter: articleDeleter, taxonomy: taxonomy, images: images, imagePolicy: imagePolicy, articleProfiles: articleProfiles, tempFiles: osRequestTempOperations{}}, nil
 }
 
 // LoginHandler is the narrow generated transport capability for authentication.
 type LoginHandler interface {
 	Login(context.Context, generated.LoginRequestObject) (generated.LoginResponseObject, error)
+	AuthCallback(context.Context, generated.AuthCallbackRequestObject) (generated.AuthCallbackResponseObject, error)
+	GetSession(context.Context, generated.GetSessionRequestObject) (generated.GetSessionResponseObject, error)
+	Logout(context.Context, generated.LogoutRequestObject) (generated.LogoutResponseObject, error)
 }
 
 // Register mounts contract validation and all generated routes.
@@ -101,7 +107,7 @@ func (handler *Handler) Register(router gin.IRouter, login LoginHandler) error {
 	}
 	// 先保留 image 字段是否出现的三态语义，再运行 OpenAPI 契约校验。
 	router.Use(captureArticleTypeImagePatch(), validation)
-	server := &aggregateHandler{Handler: handler, login: login}
+	server := &aggregateHandler{Handler: handler, LoginHandler: login}
 	strict := generated.NewStrictHandlerWithOptions(server, nil, generated.StrictGinServerOptions{RequestErrorHandlerFunc: handler.requestError, HandlerErrorFunc: handler.applicationError, ResponseErrorHandlerFunc: handler.applicationError})
 	generated.RegisterHandlers(router, strict)
 	return nil
@@ -109,11 +115,7 @@ func (handler *Handler) Register(router gin.IRouter, login LoginHandler) error {
 
 type aggregateHandler struct {
 	*Handler
-	login LoginHandler
-}
-
-func (handler *aggregateHandler) Login(ctx context.Context, request generated.LoginRequestObject) (generated.LoginResponseObject, error) {
-	return handler.login.Login(ctx, request)
+	LoginHandler
 }
 
 const articleTypeImageKey = "content.article_type.image"

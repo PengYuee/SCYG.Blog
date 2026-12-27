@@ -32,6 +32,7 @@ func (clock articleIntegrationClock) Now() time.Time { return clock.now }
 type articleIntegrationFixture struct {
 	db      *platformdatabase.Database
 	service *Service
+	author  content.AuthorID
 	typeID  int64
 	tagID   int64
 }
@@ -96,17 +97,25 @@ func openArticleIntegrationFixture(t *testing.T) articleIntegrationFixture {
 		t.Fatal(err)
 	}
 	clock := articleIntegrationClock{now: time.Date(2026, 7, 12, 12, 0, 0, 0, time.UTC)}
+	author, err := content.NewAuthorID("abcdef0123456789abcdef0123456789")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.GORM().Exec(`INSERT INTO users (id, iam_issuer, iam_user_id, created_at)
+		VALUES (?, 'https://iam.example.test', '10000000-0000-4000-8000-000000000001', ?)`, author.String(), clock.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
 	service, err := New(db.GORM(), Dependencies{Clock: clock, Authorizer: articleIntegrationAllowAll{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return articleIntegrationFixture{db: db, service: service, typeID: typeID, tagID: tagID}
+	return articleIntegrationFixture{db: db, service: service, author: author, typeID: typeID, tagID: tagID}
 }
 
 func TestServicePostgresPreservesLifecycleQueriesAndStaleVersion(t *testing.T) {
 	fixture := openArticleIntegrationFixture(t)
 	ctx := context.Background()
-	created, err := fixture.service.Create(ctx, Create{Status: ArticleCreationStatusDraft, ArticleTypeID: fixture.typeID, Title: "Integration article", Slug: "integration-article", Digest: "digest", Content: "draft body", TagIDs: []int64{fixture.tagID}})
+	created, err := fixture.service.Create(ctx, Create{Status: ArticleCreationStatusDraft, ArticleTypeID: fixture.typeID, Title: "Integration article", Slug: "integration-article", Digest: "digest", Content: "draft body", TagIDs: []int64{fixture.tagID}}, fixture.author)
 	if err != nil {
 		t.Fatal(err)
 	}

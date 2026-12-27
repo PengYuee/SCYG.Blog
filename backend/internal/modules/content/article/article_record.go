@@ -4,6 +4,7 @@ import "github.com/PengYuee/SCYG.Blog/backend/internal/platform/persistence"
 
 type articleModel struct {
 	ID                      int64  `gorm:"column:id;primaryKey"`
+	AuthorID                string `gorm:"column:author_id;<-:create"`
 	ArticleTypeID           int64  `gorm:"column:article_type_id"`
 	Title                   string `gorm:"column:title"`
 	Slug                    string `gorm:"column:slug"`

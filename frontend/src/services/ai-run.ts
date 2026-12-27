@@ -3,10 +3,14 @@ import { z } from "zod"
 import { zAgentResumeRequest } from "@/request/generated/zod.gen"
 import type { AgentRun, AgentResumeRequest } from "@/request/generated"
 import type { AiApi, AiAuth } from "@/request/api/ai"
+import { SessionSuspendedError } from "@/request/auth-policy"
 import { HttpRequestError } from "@/request/http-error"
 import { readTabState, saveTabState } from "@/services/ai-session-state"
 export const RUN_STATUS_LABELS: Record<AgentRun["status"], string> = { queued: "排队中", running: "运行中", waitingForApproval: "等待你的回应", succeeded: "已完成", failed: "运行失败", cancelled: "已取消" }
 export function isTerminalRun(run: AgentRun): boolean { return run.status === "succeeded" || run.status === "failed" || run.status === "cancelled" }
+export function isRunAccessDenied(error: unknown): boolean {
+  return error instanceof HttpRequestError && (error.status === 401 || error.status === 403 || error.status === 404)
+}
 function isTransientConnectionError(error: unknown): boolean {
   if (!(error instanceof HttpRequestError)) return error instanceof TypeError
   return error.status === 503 || error.status === 429
@@ -51,6 +55,25 @@ export function createAiRun(api: AiApi, auth: AiAuth, runId: string, storageKey:
     saveTabState(storageKey, { cursor, pending, interactionDrafts: state.interactionDrafts, original: state.original, waitUntil: state.waitUntil })
   }
   function errorState(error: unknown, source: "read" | "stream" | "pending" | "operation"): void {
+    if (error instanceof SessionSuspendedError && (source === "read" || source === "stream")) {
+      // 只暂停读取，保留任务、游标和未确认的操作。重新确认身份后由仍挂载的页面恢复。
+      controller?.abort()
+      state.connection = "等待确认登录状态"
+      state.error = error
+      return
+    }
+    // 身份、权限或任务归属被拒绝后，不能沿用旧快照，也不再补查或重连。
+    if (isRunAccessDenied(error)) {
+      dispose()
+      state.run = null
+      state.activities = []
+      state.original = ""
+      state.interactionDrafts = {}
+      state.pendingOperation = null
+      state.connection = "任务不可访问，连接已停止"
+      state.error = error
+      return
+    }
     if (source === "stream") {
       // A failed retry with the same cursor does not resolve a cursor conflict.
       if (!(streamError instanceof HttpRequestError && streamError.status === 409)) streamError = error
@@ -159,7 +182,7 @@ export function createAiRun(api: AiApi, auth: AiAuth, runId: string, storageKey:
         if (streaming) {
           streaming = false
           errorState(error, "stream")
-          if (!snapshotRateLimited) {
+          if (!signal.aborted && !snapshotRateLimited) {
             try { await refresh(own) } catch (snapshotError) { recoveryError = snapshotError }
           }
         }

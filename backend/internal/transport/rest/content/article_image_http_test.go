@@ -66,7 +66,7 @@ func (service *imageHTTPService) GetMedia(context.Context, image.Get) (image.Med
 func imageRouter(t *testing.T, service *imageHTTPService) http.Handler {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	handler, err := restcontent.NewHandler(service, service, service, service, service, image.DefaultPolicy())
+	handler, err := restcontent.NewHandler(service, service, service, service, service, image.DefaultPolicy(), testProfiles{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,8 +97,14 @@ func multipartRequest(t *testing.T, parts []struct {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/manage/article-images", &body)
+	request := contentRequest(http.MethodPost, "/api/v1/manage/article-images", &body)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
+	return request
+}
+
+func deleteImageRequest(imageID, userID string) *http.Request {
+	request := httptest.NewRequest(http.MethodDelete, "/api/v1/article-images/"+imageID, nil)
+	request.Header.Set("X-Expected-User-Id", userID)
 	return request
 }
 
@@ -199,7 +205,7 @@ func Test_ArticleImageHTTP_delete_maps_idempotent_not_found_and_committed_confli
 		t.Run(test.name, func(t *testing.T) {
 			service := &imageHTTPService{deleteErr: test.failure}
 			recorder := httptest.NewRecorder()
-			imageRouter(t, service).ServeHTTP(recorder, httptest.NewRequest(http.MethodDelete, "/api/v1/article-images/"+testImageID, nil))
+			imageRouter(t, service).ServeHTTP(recorder, deleteImageRequest(testImageID, testAuthorID))
 			if recorder.Code != test.status || service.deleteCalls != 1 {
 				t.Fatalf("status=%d calls=%d body=%s", recorder.Code, service.deleteCalls, recorder.Body.String())
 			}

@@ -25,6 +25,7 @@ type rawConfig struct {
 	HTTP          rawHTTP          `mapstructure:"http"`
 	Docs          rawDocs          `mapstructure:"docs"`
 	Auth          rawAuth          `mapstructure:"auth"`
+	IAM           rawIAM           `mapstructure:"iam"`
 	ArticleImages rawArticleImages `mapstructure:"article_images"`
 	Agent         rawAgent         `mapstructure:"agent"`
 	PublicSearch  rawPublicSearch  `mapstructure:"public_search"`
@@ -49,15 +50,14 @@ type rawHTTP struct {
 }
 
 type rawArticleImages struct {
-	Directory           string        `mapstructure:"directory"`
-	PendingTTL          time.Duration `mapstructure:"pending_ttl"`
-	OrphanGrace         time.Duration `mapstructure:"orphan_grace"`
-	CleanupInterval     time.Duration `mapstructure:"cleanup_interval"`
-	UploadRequestBytes  int64         `mapstructure:"upload_request_bytes"`
-	MaxFileBytes        int64         `mapstructure:"max_file_bytes"`
-	MaxPixels           int64         `mapstructure:"max_pixels"`
-	MaxDimension        int           `mapstructure:"max_dimension"`
-	DevelopmentAuthorID string        `mapstructure:"development_author_id"`
+	Directory          string        `mapstructure:"directory"`
+	PendingTTL         time.Duration `mapstructure:"pending_ttl"`
+	OrphanGrace        time.Duration `mapstructure:"orphan_grace"`
+	CleanupInterval    time.Duration `mapstructure:"cleanup_interval"`
+	UploadRequestBytes int64         `mapstructure:"upload_request_bytes"`
+	MaxFileBytes       int64         `mapstructure:"max_file_bytes"`
+	MaxPixels          int64         `mapstructure:"max_pixels"`
+	MaxDimension       int           `mapstructure:"max_dimension"`
 }
 
 type rawDatabase struct {
@@ -75,9 +75,8 @@ type (
 		OTLPEndpoint string `mapstructure:"otlp_endpoint"`
 	}
 	rawAuth struct {
-		JWTSecret      string        `mapstructure:"jwt_secret"`
-		Issuer         string        `mapstructure:"issuer"`
-		AccessTokenTTL time.Duration `mapstructure:"access_token_ttl"`
+		JWTSecret string `mapstructure:"jwt_secret"`
+		Issuer    string `mapstructure:"issuer"`
 	}
 )
 
@@ -92,9 +91,10 @@ func Load(options Options) (Config, error) {
 		"app.env", "app.log_level", "http.host", "http.port", "http.read_header_timeout", "http.read_timeout",
 		"http.write_timeout", "http.idle_timeout", "http.shutdown_timeout", "http.trusted_proxies", "http.cors_allowed_origins",
 		"database.dsn", "database.max_open_conns", "database.max_idle_conns", "database.conn_max_lifetime", "docs.enabled", "telemetry.otlp_endpoint",
-		"auth.jwt_secret", "auth.issuer", "auth.access_token_ttl",
+		"auth.jwt_secret", "auth.issuer",
+		"iam.issuer", "iam.origin", "iam.web_id", "iam.api_id", "iam.service_id", "iam.keys_dir", "iam.ca_file", "iam.idle", "iam.max_age",
 		"article_images.directory", "article_images.pending_ttl", "article_images.orphan_grace", "article_images.cleanup_interval",
-		"article_images.upload_request_bytes", "article_images.max_file_bytes", "article_images.max_pixels", "article_images.max_dimension", "article_images.development_author_id",
+		"article_images.upload_request_bytes", "article_images.max_file_bytes", "article_images.max_pixels", "article_images.max_dimension",
 		"agent.enabled", "agent.target", "agent.blog_content_listen", "agent.unary_timeout", "agent.sse_idle_timeout", "agent.grpc_shutdown_timeout",
 		"public_search.redis_url", "public_search.prefix", "public_search.timeout", "public_search.token_ttl", "public_search.query_max_chars", "public_search.max_results",
 		"public_search.search_rate", "public_search.search_burst", "public_search.session_rate", "public_search.session_burst", "public_search.read_rate", "public_search.read_burst",
@@ -129,7 +129,7 @@ func Load(options Options) (Config, error) {
 	if err := runtime.UnmarshalExact(&raw, viper.DecodeHook(hook)); err != nil {
 		return Config{}, fmt.Errorf("解析配置失败：%w", err)
 	}
-	return validate(raw)
+	return validate(raw, options.File)
 }
 
 func setDefaults(instance *viper.Viper) {
@@ -141,10 +141,12 @@ func setDefaults(instance *viper.Viper) {
 		"http.trusted_proxies": []string{}, "http.cors_allowed_origins": []string{"http://localhost:5173"},
 		"database.dsn": "postgres://postgres:" + "postgres@localhost:5432/scyg?sslmode=disable", "database.max_open_conns": 25, "database.max_idle_conns": 5,
 		"database.conn_max_lifetime": "30m", "docs.enabled": true, "telemetry.otlp_endpoint": "",
-		"auth.jwt_secret": developmentJWTSecret, "auth.issuer": "scyg-api", "auth.access_token_ttl": "1h",
+		"auth.jwt_secret": developmentJWTSecret, "auth.issuer": "scyg-api",
+		"iam.issuer": "https://localhost:23100/", "iam.origin": "https://blog.localhost:8443",
+		"iam.web_id": "blog-web", "iam.api_id": "blog-api", "iam.service_id": "blog-service",
+		"iam.keys_dir": "", "iam.ca_file": "", "iam.idle": "168h", "iam.max_age": "720h",
 		"article_images.directory": "data/article-images", "article_images.pending_ttl": "24h", "article_images.orphan_grace": "24h", "article_images.cleanup_interval": "1h",
-		"article_images.upload_request_bytes": int64(6 << 20), "article_images.max_file_bytes": int64(5 << 20), "article_images.max_pixels": int64(25_000_000),
-		"article_images.max_dimension": 8192, "article_images.development_author_id": "",
+		"article_images.upload_request_bytes": int64(6 << 20), "article_images.max_file_bytes": int64(5 << 20), "article_images.max_pixels": int64(25_000_000), "article_images.max_dimension": 8192,
 		"agent.enabled": false, "agent.target": "127.0.0.1:9090", "agent.blog_content_listen": "127.0.0.1:50051", "agent.unary_timeout": "5s", "agent.sse_idle_timeout": "30s", "agent.grpc_shutdown_timeout": "10s",
 		"public_search.redis_url": "redis://127.0.0.1:6379/0", "public_search.prefix": "scyg:development", "public_search.timeout": "2s", "public_search.token_ttl": "24h",
 		"public_search.query_max_chars": 2000, "public_search.max_results": 5, "public_search.search_rate": 3, "public_search.search_burst": 1,

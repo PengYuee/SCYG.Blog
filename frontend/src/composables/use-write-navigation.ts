@@ -2,14 +2,27 @@ import { inject, onBeforeUnmount, watch, type InjectionKey } from "vue"
 import { useRouter } from "vue-router"
 import { useUiStore } from "@/stores/ui"
 
-export type AuthorExit = { locked: boolean; release?: () => void }
+export type AuthorExit = { locked: boolean; reason?: string; release?: () => void }
 export const logoutLock: InjectionKey<AuthorExit> = Symbol("author-logout-lock")
 
+/** 只限制本页主动退出，不注册路由或浏览器离开守卫。 */
+export function useLogoutLock(writing: () => boolean, reason: string, release?: () => void) {
+  const exit = inject(logoutLock, null)
+  if (!exit) return
+  exit.reason = reason
+  if (release) exit.release = release
+  watch(writing, busy => { exit.locked = busy }, { flush: "sync", immediate: true })
+  onBeforeUnmount(() => {
+    exit.locked = false
+    delete exit.reason
+    delete exit.release
+  })
+}
+
 export function useWriteNavigation(writing: () => boolean, release?: () => void) {
+  useLogoutLock(writing, "请等待保存或图片上传结束", release)
   const router = useRouter()
   const ui = useUiStore()
-  const exit = inject(logoutLock, { locked: false })
-  if (release) exit.release = release
   const starts = new WeakMap<object, number>()
   let revision = 0
   function block() {
@@ -22,7 +35,6 @@ export function useWriteNavigation(writing: () => boolean, release?: () => void)
     event.returnValue = true
   }
   watch(writing, busy => {
-    exit.locked = busy
     if (busy) revision++
     if (busy) window.addEventListener("beforeunload", confirmUnload)
     else window.removeEventListener("beforeunload", confirmUnload)
@@ -37,8 +49,6 @@ export function useWriteNavigation(writing: () => boolean, release?: () => void)
     return true
   })
   onBeforeUnmount(() => {
-    exit.locked = false
-    delete exit.release
     removeStart()
     removeResolve()
     window.removeEventListener("beforeunload", confirmUnload)

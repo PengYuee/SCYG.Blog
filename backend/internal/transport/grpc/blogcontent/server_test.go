@@ -8,48 +8,53 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	blogv1 "github.com/PengYuee/SCYG.Blog/backend/internal/generated/proto/scyg/blog/v1"
 	identityauth "github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/auth"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/user"
 )
 
 type testAccounts struct{ account *user.User }
 
-func (accounts testAccounts) FindActiveByID(_ context.Context, id user.ID) (*user.User, error) {
+func (accounts testAccounts) FindByID(_ context.Context, id user.ID) (*user.User, error) {
 	if accounts.account == nil || accounts.account.ID != id {
 		return nil, user.ErrNotFound
 	}
 	return accounts.account, nil
 }
 
-func TestWriteContextRejectsInvalidIdentityAndNonV4Keys(t *testing.T) {
+func linkedAccount(id user.ID) *user.User {
+	return &user.User{ID: id, IAMIssuer: "https://iam.example.test/", IAMUserID: "265ecdb7-00ac-4147-b9e7-315cb59f2187", CreatedAt: time.Now().UTC()}
+}
+
+func TestInternalIdentityIsNotWriteAuthorization(t *testing.T) {
 	validUser := "abcdef0123456789abcdef0123456789"
 	validKey := "12345678-1234-4234-8234-123456789abc"
 	id, err := user.ParseID(validUser)
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := user.Reconstitute(id, "validation-test", "stored-test-hash", true, time.Now().UTC(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	account := linkedAccount(id)
 	server := &Server{dependencies: Dependencies{Users: testAccounts{account: account}}}
 	for _, key := range []string{"", "12345678-1234-1234-8234-123456789abc", "12345678-1234-4234-7234-123456789abc", "12345678-1234-4234-8234-123456789abz", validKey + "\n"} {
-		if _, err := server.writeContext(context.Background(), validUser, key); status.Code(err) != codes.InvalidArgument {
+		if err := operationID(key); status.Code(err) != codes.InvalidArgument {
 			t.Fatalf("key %q accepted: %v", key, err)
 		}
 	}
-	if _, err := server.writeContext(context.Background(), "invalid", validKey); status.Code(err) != codes.InvalidArgument {
+	if _, err := server.businessContext(t.Context(), "invalid"); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("invalid subject=%v", err)
 	}
-	if _, err := server.writeContext(context.Background(), "11111111111111111111111111111111", validKey); status.Code(err) != codes.Unauthenticated {
+	if _, err := server.businessContext(t.Context(), "11111111111111111111111111111111"); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("missing subject=%v", err)
 	}
-	account.Active = false
-	if _, err := server.writeContext(context.Background(), validUser, validKey); status.Code(err) != codes.Unauthenticated {
-		t.Fatalf("inactive subject=%v", err)
+	for _, subject := range []string{validUser, "invalid", "11111111111111111111111111111111"} {
+		if response, err := server.CreateArticle(t.Context(), &blogv1.CreateArticleRequest{UserId: subject, OperationId: validKey}); status.Code(err) != codes.PermissionDenied || response != nil {
+			t.Fatalf("write subject=%s err=%v", subject, err)
+		}
 	}
-	account.Active = true
-	ctx, err := server.writeContext(context.Background(), validUser, "12345678-1234-4234-A234-123456789ABC")
+	if err := operationID("12345678-1234-4234-A234-123456789ABC"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := server.businessContext(t.Context(), validUser)
 	if err != nil {
 		t.Fatal(err)
 	}

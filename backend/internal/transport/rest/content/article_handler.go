@@ -6,7 +6,14 @@ import (
 
 	generated "github.com/PengYuee/SCYG.Blog/backend/internal/generated/openapi"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/article"
+	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/user"
 )
+
+// ArticleProfileReader 只读取文章创建者的公开资料，不参与授权。
+type ArticleProfileReader interface {
+	// DisplayLocal 按本地用户 ID 返回资料，缺失时返回占位署名。
+	DisplayLocal(context.Context, []string) map[string]user.Profile
+}
 
 // ListArticles 实现生成的公开文章列表操作。
 func (handler *Handler) ListArticles(ctx context.Context, request generated.ListArticlesRequestObject) (generated.ListArticlesResponseObject, error) {
@@ -25,7 +32,7 @@ func (handler *Handler) ListArticles(ctx context.Context, request generated.List
 	if err != nil {
 		return nil, err
 	}
-	items, err := articleListDTO(result.Items)
+	items, err := handler.articleListDTO(ctx, result.Items)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +62,7 @@ func (handler *Handler) CreateManageArticle(ctx context.Context, request generat
 	if err != nil {
 		return nil, err
 	}
-	dto, err := articleDTO(result)
+	dto, err := handler.articleDTO(ctx, result)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +79,7 @@ func (handler *Handler) GetArticle(ctx context.Context, request generated.GetArt
 	if err != nil {
 		return nil, err
 	}
-	dto, err := articleDTO(result)
+	dto, err := handler.articleDTO(ctx, result)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +107,7 @@ func (handler *Handler) PatchManageArticle(ctx context.Context, request generate
 	if err != nil {
 		return nil, err
 	}
-	dto, err := articleDTO(result)
+	dto, err := handler.articleDTO(ctx, result)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +156,7 @@ func (handler *Handler) GetManageArticle(ctx context.Context, request generated.
 	if err != nil {
 		return nil, err
 	}
-	dto, err := articleDTO(result)
+	dto, err := handler.articleDTO(ctx, result)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +177,7 @@ func (handler *Handler) PublishManageArticle(ctx context.Context, request genera
 	if err != nil {
 		return nil, err
 	}
-	dto, err := articleDTO(result)
+	dto, err := handler.articleDTO(ctx, result)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +198,7 @@ func (handler *Handler) ArchiveManageArticle(ctx context.Context, request genera
 	if err != nil {
 		return nil, err
 	}
-	dto, err := articleDTO(result)
+	dto, err := handler.articleDTO(ctx, result)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +210,7 @@ func (handler *Handler) ArchiveManageArticle(ctx context.Context, request genera
 }
 
 func (handler *Handler) manageArticleListResponse(ctx context.Context, result article.Page) (generated.ListManageArticlesResponseObject, error) {
-	items, err := articleListDTO(result.Items)
+	items, err := handler.articleListDTO(ctx, result.Items)
 	if err != nil {
 		return nil, err
 	}
@@ -212,4 +219,27 @@ func (handler *Handler) manageArticleListResponse(ctx context.Context, result ar
 		return nil, err
 	}
 	return generated.ListManageArticles200JSONResponse{Items: items, Page: metadata}, nil
+}
+
+func (handler *Handler) articleDTO(ctx context.Context, item article.Result) (generated.Article, error) {
+	profiles := handler.articleProfiles.DisplayLocal(requestContext(ctx), []string{item.AuthorID})
+	return mapArticle(item, profiles[item.AuthorID])
+}
+
+func (handler *Handler) articleListDTO(ctx context.Context, values []article.Result) ([]generated.Article, error) {
+	// 文章服务返回时读写事务均已结束，整页一次补齐署名。
+	ids := make([]string, len(values))
+	for index := range values {
+		ids[index] = values[index].AuthorID
+	}
+	profiles := handler.articleProfiles.DisplayLocal(requestContext(ctx), ids)
+	items := make([]generated.Article, len(values))
+	for index, item := range values {
+		mapped, err := mapArticle(item, profiles[item.AuthorID])
+		if err != nil {
+			return nil, err
+		}
+		items[index] = mapped
+	}
+	return items, nil
 }

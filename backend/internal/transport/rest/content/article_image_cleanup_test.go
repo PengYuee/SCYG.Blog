@@ -25,7 +25,7 @@ type cleanupImageService struct {
 	TaxonomyService
 }
 
-type cleanupLoginHandler struct{}
+type cleanupLoginHandler struct{ LoginHandler }
 
 func (cleanupLoginHandler) Login(context.Context, generated.LoginRequestObject) (generated.LoginResponseObject, error) {
 	return nil, errors.New("登录测试接缝未调用")
@@ -101,6 +101,7 @@ func cleanupMultipartRequest(t *testing.T, name string, payload []byte) *http.Re
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/manage/article-images", &body)
+	request.Header.Set("X-Expected-User-Id", "abcdef0123456789abcdef0123456789")
 	request.Header.Set("Content-Type", writer.FormDataContentType())
 	return request
 }

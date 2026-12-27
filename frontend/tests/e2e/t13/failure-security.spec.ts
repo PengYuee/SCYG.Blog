@@ -44,7 +44,7 @@ test("详情离线失败保持导航并提供重新加载", async ({ page }) => 
   await expect(retry).toBeVisible()
   expectExpectedHealth(health, {
     consoleErrors: [/^Failed to load resource: net::ERR_INTERNET_DISCONNECTED$/],
-    failedRequests: [/^GET http:\/\/127\.0\.0\.1:8080\/api\/v1\/articles\/101 net::ERR_INTERNET_DISCONNECTED$/],
+    failedRequests: [/^GET https:\/\/blog\.localhost:4173\/api\/v1\/articles\/101 net::ERR_INTERNET_DISCONNECTED$/],
   })
 })
 

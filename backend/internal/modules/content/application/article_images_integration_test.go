@@ -21,6 +21,7 @@ import (
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/application"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/article"
 	featureimage "github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/image"
+	"github.com/PengYuee/SCYG.Blog/backend/internal/permissions"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/blobstorage"
 	platformdatabase "github.com/PengYuee/SCYG.Blog/backend/internal/platform/database"
 	qadatabase "github.com/PengYuee/SCYG.Blog/backend/internal/qa/database"
@@ -106,8 +107,12 @@ func newApplicationFixture(t *testing.T) applicationFixture {
 		_ = db.Close()
 	})
 	clock := &applicationClock{now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
-	author, err := module.NewAuthorID("abcdef0123456789abcdef0123456789")
+	author, err := module.NewAuthorID(operationUser)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.GORM().Exec(`INSERT INTO users (id, iam_issuer, iam_user_id, created_at)
+		VALUES (?, 'https://iam.example.test', '90000000-0000-4000-8000-000000000001', ?)`, author.String(), clock.Now()).Error; err != nil {
 		t.Fatal(err)
 	}
 	authorizer := applicationAllowAll{}
@@ -154,14 +159,14 @@ func createApplicationArticle(t *testing.T, fixture applicationFixture, title, c
 
 func TestArticleImagesTransactionsAndReferenceLifecycle(t *testing.T) {
 	fixture := newApplicationFixture(t)
-	first := uploadApplicationImage(t, fixture)
-	if err := fixture.db.GORM().Table("article_images").Where("id = ?", first.ID).Update("owner_id", "11111111111111111111111111111111").Error; err != nil {
-		t.Fatal(err)
-	}
-	rolledBack, err := fixture.workflow.Create(context.Background(), article.Create{Status: article.ArticleCreationStatusDraft, ArticleTypeID: fixture.typeID, Title: "rolled-back", Slug: "rolled-back", Digest: "digest", Content: "![image](/media/article-images/" + first.StorageKey + ")", TagIDs: []int64{fixture.tagID}})
-	if err == nil {
-		t.Fatal("owner mismatch unexpectedly allowed")
-	}
+	s := fixture.authorized(t)
+	first := uploadAs(t, s.images, principal(fixture.otherUser(t), permissions.ArticleCreate))
+	input := operationCreate(fixture, "rolled-back")
+	input.Content = "![image](" + first.URL + ")"
+	rolledBack, err := s.workflow.Create(principal(operationUser, permissions.ArticleCreate), input)
+	requireCode(t, err, "validation")
+	assertImageStatus(t, fixture, first.ID, "pending")
+	assertReferences(t, fixture, first.ID)
 	if rolledBack.ID != 0 {
 		t.Fatalf("rolled-back result exposed id %d", rolledBack.ID)
 	}
@@ -211,5 +216,52 @@ func assertImageStatus(t *testing.T, fixture applicationFixture, id, want string
 	}
 	if status != want {
 		t.Fatalf("image %s status=%q want %q", id, status, want)
+	}
+}
+
+type unavailableImageReads struct {
+	featureimage.Blob
+	loads int
+}
+
+func (blob *unavailableImageReads) Load(string) ([]byte, error) {
+	blob.loads++
+	return nil, featureimage.ErrStorageUnavailable
+}
+
+// TestArticlePatchSkipsUnchangedImages 验证正文不变时跳过解析，保留原图时不读文件或重建引用。
+func TestArticlePatchSkipsUnchangedImages(t *testing.T) {
+	fixture := newApplicationFixture(t)
+	uploaded := uploadApplicationImage(t, fixture)
+	body := "![original](" + uploaded.URL + ")"
+	current := createApplicationArticle(t, fixture, "retained", body)
+	linkedAt := fixture.clock.Now()
+	fixture.clock.now = linkedAt.Add(time.Hour)
+	blob := &unavailableImageReads{Blob: featureimage.NewFilesystemBlob(fixture.store, featureimage.DefaultPolicy())}
+	s := newAuthorizedContent(t, fixture.db.GORM(), fixture.clock, blob)
+	editor := principal(fixture.otherUser(t), permissions.ArticleEdit)
+	for _, patch := range []article.Patch{
+		{Title: new("Title only")},
+		{Digest: new("New digest"), Content: &body},
+		{Content: new("![new caption](" + uploaded.URL + ")")},
+	} {
+		patch.ID, patch.Version = current.ID, current.Version
+		if patch.Content == nil || *patch.Content == body {
+			preview, err := s.articles.PreviewPatch(editor, patch)
+			if err != nil || len(preview.PreviousKeys) != 0 || len(preview.Keys) != 0 {
+				t.Fatalf("unchanged body returned image inputs: %+v err=%v", preview, err)
+			}
+		}
+		next, err := s.workflow.Patch(editor, patch)
+		if err != nil || next.Version != current.Version+1 || next.AuthorID != operationUser || blob.loads != 0 {
+			t.Fatalf("retained image: article=%+v loads=%d err=%v", next, blob.loads, err)
+		}
+		current = next
+	}
+	var timestamps []time.Time
+	err := fixture.db.GORM().Table("article_image_references").
+		Where("article_id = ? AND image_id = ?", current.ID, uploaded.ID).Pluck("created_at", &timestamps).Error
+	if err != nil || len(timestamps) != 1 || !timestamps[0].Equal(linkedAt) {
+		t.Fatalf("retained reference creation time = %v, want %v, err=%v", timestamps, linkedAt, err)
 	}
 }

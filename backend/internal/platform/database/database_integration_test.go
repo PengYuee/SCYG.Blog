@@ -14,7 +14,6 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	db "github.com/PengYuee/SCYG.Blog/backend/internal/platform/database"
@@ -102,12 +101,14 @@ func Test_MigrationRoundTrip_up_down_up(t *testing.T) {
 	if e := r.Up(); e != nil {
 		t.Fatal(e)
 	}
+	assertEmptyIAMSchema(t, d)
 	if e := r.Down(); e != nil {
 		t.Fatal(e)
 	}
 	if e := r.Up(); e != nil {
 		t.Fatal(e)
 	}
+	assertEmptyIAMSchema(t, d)
 }
 
 func Test_ExactSchema_catalog(t *testing.T) {
@@ -126,6 +127,7 @@ func Test_ExactSchema_catalog(t *testing.T) {
 		t.Fatalf("indexes %d %v", n, e)
 	}
 	assertArticleIndexSchema(t, d)
+	assertEmptyIAMSchema(t, d)
 }
 
 func assertArticleIndexSchema(t *testing.T, d isolatedDatabase) {
@@ -139,33 +141,26 @@ AND data_type='bigint' AND is_nullable='NO' AND column_default='0'`).Scan(&count
 	}
 }
 
-func Test_DefaultUser_passwordHashAndIdempotentMigration(t *testing.T) {
+// Test_IAMUser_noDefaultAccountAndIdempotentMigration 验证初始化不建号、重复迁移不改变已有身份。
+func Test_IAMUser_noDefaultAccountAndIdempotentMigration(t *testing.T) {
 	d := open(t)
 	up(t, d)
-	var row struct {
-		ID           string
-		Username     string
-		PasswordHash string
-		IsActive     bool
-	}
-	if err := d.GORM().Raw(`SELECT id, username, password_hash, is_active FROM users WHERE username = ?`, "admin").Scan(&row).Error; err != nil {
-		t.Fatal(err)
-	}
-	if row.ID != "00000000000000000000000000000001" || row.Username != "admin" || !row.IsActive {
-		t.Fatalf("default user = %+v", row)
-	}
-	if err := bcrypt.CompareHashAndPassword([]byte(row.PasswordHash), []byte("666666")); err != nil {
-		t.Fatalf("default password hash does not verify: %v", err)
+	assertEmptyIAMSchema(t, d)
+	insertAuthor(t, d)
+	err := d.GORM().Exec(`INSERT INTO users (id, iam_issuer, iam_user_id, created_at)
+		VALUES (?, ?, ?, now())`, "00000000000000000000000000000002", authorIssuer, authorSubject).Error
+	if !db.IsUnique(db.TranslateError(err)) {
+		t.Fatalf("duplicate IAM association: %v", err)
 	}
 	if err := mr(t, d).Up(); err != nil {
 		t.Fatal(err)
 	}
 	var count int64
-	if err := d.GORM().Table("users").Where("username = ?", "admin").Count(&count).Error; err != nil {
+	if err := d.GORM().Table("users").Where("id = ? AND iam_issuer = ? AND iam_user_id = ?", authorID, authorIssuer, authorSubject).Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 {
-		t.Fatalf("default user count = %d", count)
+		t.Fatalf("preserved identity count = %d", count)
 	}
 }
 
@@ -201,7 +196,8 @@ func Test_Transaction_commit_rollback_cancel_constraints(t *testing.T) {
 	if !db.IsUnique(db.TranslateError(e)) {
 		t.Fatal(e)
 	}
-	e = d.GORM().Exec(`INSERT INTO articles (article_type_id, title, slug, digest, content) VALUES (999,'t','s','d','c')`).Error
+	insertAuthor(t, d)
+	e = d.GORM().Exec(`INSERT INTO articles (article_type_id, title, slug, digest, content, author_id) VALUES (999,'t','s','d','c',?)`, authorID).Error
 	if !db.IsForeignKey(db.TranslateError(e)) {
 		t.Fatal(e)
 	}
@@ -316,4 +312,5 @@ func Test_InvalidMigration_dirty_force_recovery(t *testing.T) {
 		t.Fatal(e)
 	}
 	assertArticleIndexSchema(t, d)
+	assertEmptyIAMSchema(t, d)
 }

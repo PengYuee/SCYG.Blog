@@ -2,7 +2,6 @@ package taxonomy
 
 import (
 	"context"
-	"strings"
 	"time"
 )
 
@@ -19,18 +18,11 @@ func (repo *Repository) listTags(ctx context.Context, name string, page, size in
 	if err != nil {
 		return nil, 0, err
 	}
-	query := repo.db.WithContext(ctx).Table("tags").Where("is_deleted = false")
-	if value := strings.TrimSpace(name); value != "" {
-		query = query.Where("name ILIKE ?", "%"+value+"%")
-	}
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, translateDatabase(err)
-	}
 	var rows []tagProjectionRow
 	columns := "id, name, version, created_at, updated_at"
-	if err := query.Select(columns).Order(order).Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
-		return nil, 0, translateDatabase(err)
+	total, err := repo.readPage(ctx, "tags", columns, name, order, page, size, &rows)
+	if err != nil {
+		return nil, 0, err
 	}
 	items, err := tagResults(rows)
 	if err != nil {

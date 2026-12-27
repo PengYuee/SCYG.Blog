@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,23 +20,12 @@ import (
 
 	"github.com/PengYuee/SCYG.Blog/backend/internal/bootstrap"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content"
-	identityauth "github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/auth"
-	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/user"
 	qaconfig "github.com/PengYuee/SCYG.Blog/backend/internal/qa/config"
 	qadatabase "github.com/PengYuee/SCYG.Blog/backend/internal/qa/database"
 	"github.com/PengYuee/SCYG.Blog/backend/migrations"
 )
 
-// allowAll 只编译进 e2e 测试二进制，生产构件不会包含该授权器。
-type allowAll struct{}
-
-// Authorize 允许真实 E2E 数据库执行写入。
-func (allowAll) Authorize(context.Context, content.Action, content.Resource) error { return nil }
-
-const (
-	e2eJWTSecret = "e2e-only-jwt-secret-not-for-production-32-bytes"
-	e2eJWTIssuer = "scyg-e2e"
-)
+const e2eOrigin = "https://blog.example.test"
 
 // harness 持有每个叙事独享的真实 PostgreSQL、应用与 HTTP 客户端。
 type harness struct {
@@ -49,8 +39,9 @@ type harness struct {
 	client   *http.Client
 	baseURL  string
 	observer bootstrap.LifecycleObserver
+	verified atomic.Int32
+	session  string
 
-	accessToken string
 	// authorizer 在隔离请求间重建应用时保持授权语义。
 	authorizer content.Authorizer
 	// restartPerRequest 禁止同一 Gin Engine 处理相邻 CRUD 请求。
@@ -104,11 +95,13 @@ func (h *harness) start(authorizer content.Authorizer) {
 		h.t.Fatalf("释放 E2E 预留端口失败：%v", err)
 	}
 	configFile := filepath.Join(h.t.TempDir(), "runtime.yaml")
-	runtimeConfig := fmt.Sprintf("app:\n  env: test\nauth:\n  jwt_secret: %s\n  issuer: %s\nhttp:\n  host: 127.0.0.1\n  port: %d\ndatabase:\n  dsn: %s\ndocs:\n  enabled: true\n", e2eJWTSecret, e2eJWTIssuer, port, h.dsn)
+	runtimeConfig := fmt.Sprintf("app:\n  env: test\niam:\n  origin: %s\nhttp:\n  host: 127.0.0.1\n  port: %d\ndatabase:\n  dsn: %s\ndocs:\n  enabled: true\n", e2eOrigin, port, h.dsn)
 	if err = os.WriteFile(configFile, []byte(runtimeConfig), 0o600); err != nil {
 		h.t.Fatalf("写入 E2E 运行配置失败：%v", err)
 	}
-	h.app, err = bootstrap.New(h.ctx, bootstrap.Options{ConfigFile: configFile, DisableConfigEnvironment: true, LogWriter: io.Discard, Authorizer: authorizer, LifecycleObserver: h.observer}, bootstrap.DefaultDependencies())
+	deps := bootstrap.DefaultDependencies()
+	deps.NewREST = h.mountSessionFixture
+	h.app, err = bootstrap.New(h.ctx, bootstrap.Options{ConfigFile: configFile, DisableConfigEnvironment: true, LogWriter: io.Discard, Authorizer: authorizer, LifecycleObserver: h.observer}, deps)
 	if err != nil {
 		h.t.Fatalf("构造 E2E 应用失败：%v", err)
 	}
@@ -116,31 +109,24 @@ func (h *harness) start(authorizer content.Authorizer) {
 		h.t.Fatalf("启动 E2E 应用失败：%v", err)
 	}
 	h.baseURL = "http://" + h.app.Address().String()
-	tokens, err := identityauth.NewTokenService([]byte(e2eJWTSecret), e2eJWTIssuer, time.Hour, time.Now)
-	if err != nil {
-		h.t.Fatalf("构造 E2E JWT 服务失败：%v", err)
-	}
-	id, err := user.ParseID("0123456789abcdef0123456789abcdef")
-	if err != nil {
-		h.t.Fatalf("构造 E2E 用户标识失败：%v", err)
-	}
-	h.accessToken, _, err = tokens.Issue(identityauth.Principal{UserID: id, Username: "e2e-author"})
-	if err != nil {
-		h.t.Fatalf("签发 E2E JWT 失败：%v", err)
-	}
 }
 
-// authenticatedRequest 使用真实签发的 JWT，且不修改调用者的条件请求 Header。
+// authenticatedRequest 以隔离会话发起请求，保留调用方的条件请求头。
 func (h *harness) authenticatedRequest(method, path, body string, headers map[string]string) *http.Response {
 	h.t.Helper()
 	if h.app == nil {
 		h.start(h.authorizer)
 	}
-	authenticatedHeaders := make(map[string]string, len(headers)+1)
+	principal, err := fixturePrincipal(h.session)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	authenticatedHeaders := make(map[string]string, len(headers)+2)
+	authenticatedHeaders["X-Expected-User-Id"] = principal.UserID.String()
 	for key, value := range headers {
 		authenticatedHeaders[key] = value
 	}
-	authenticatedHeaders["Authorization"] = "Bearer " + h.accessToken
+	authenticatedHeaders["Cookie"] = "__Host-blog-session=e2e; __Host-blog-session-e2e=" + h.session
 	return h.request(method, path, body, authenticatedHeaders)
 }
 
@@ -157,8 +143,17 @@ func (h *harness) request(method, path, body string, headers map[string]string) 
 	if body != "" {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	if method != http.MethodGet {
+		// 拒绝用例应当进入身份裁决，不能提前因 CSRF 校验失败。
+		request.Header.Set("Origin", e2eOrigin)
+		request.Header.Set("X-CSRF-Protection", "1")
+	}
 	for key, value := range headers {
-		request.Header.Set(key, value)
+		if value == "" {
+			request.Header.Del(key)
+		} else {
+			request.Header.Set(key, value)
+		}
 	}
 	request.Close = true
 	response, err := h.client.Do(request)

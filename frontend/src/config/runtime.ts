@@ -21,14 +21,22 @@ export class RuntimeConfigError extends Error {
 }
 
 const runtimeConfigSchema = z.strictObject({
-  serverUrl: z.url().refine((value) => value.startsWith("http://") || value.startsWith("https://"), "serverUrl must use HTTP(S)"),
+  serverUrl: z.union([z.literal("/"), z.url()]),
 })
 
 /** 解析外部运行时配置。 */
 export function parseRuntimeConfig(input: unknown): RuntimeConfig {
   const result = runtimeConfigSchema.safeParse(input)
   if (!result.success) throw new RuntimeConfigError("运行时配置无效", "CONFIG_INVALID", result.error)
-  return { serverUrl: result.data.serverUrl.replace(/\/$/, "") }
+  const { origin, protocol } = window.location
+  const url = result.data.serverUrl
+  if (protocol !== "https:" && !(import.meta.env.DEV && protocol === "http:")) {
+    throw new RuntimeConfigError("博客必须通过 HTTPS 访问", "CONFIG_INVALID", undefined)
+  }
+  if (url !== "/" && url.replace(/\/$/, "") !== origin) {
+    throw new RuntimeConfigError("服务地址必须为本站根地址", "CONFIG_INVALID", undefined)
+  }
+  return { serverUrl: origin }
 }
 
 /** 从 public/config.json 异步加载运行时配置。 */

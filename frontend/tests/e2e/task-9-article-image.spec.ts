@@ -1,11 +1,13 @@
 import { Buffer } from "node:buffer"
 import { expect, test, type Page } from "@playwright/test"
-import type { LoginResponse } from "../../src/request/generated"
-
-const authorSession: LoginResponse = { accessToken: "edge-image-author", tokenType: "Bearer", expiresAt: "2099-01-01T00:00:00Z" }
+import type { Article, Problem } from "../../src/request/generated"
+import { zArticleCreate } from "../../src/request/generated/zod.gen"
+import { installAuthorFixture } from "./author/fixture"
+import { blogOrigin } from "./https"
+import { author, expectSessionRequest, iamLogout, installLogout, logoutPath } from "./session"
 
 /** 受控本地 API 根地址，与运行时配置一致。 */
-const API_ROOT = "http://127.0.0.1:8080"
+const API_ROOT = blogOrigin
 /** 正文图片稳定测试标识。 */
 const IMAGE_ID = "0123456789abcdef0123456789abcdef"
 /** 正文图片规范远程地址。 */
@@ -25,11 +27,11 @@ type ApiScenario = {
 
 /** 为写作台安装可观测的受控本地 API。 */
 async function installApi(page: Page, scenario: ApiScenario): Promise<void> {
-  await page.addInitScript((session) => localStorage.setItem("scyg.auth.session", JSON.stringify(session)), authorSession)
-  await page.route("**/config.json", (route) => route.fulfill({ json: { serverUrl: API_ROOT } }))
-  await page.route(`${API_ROOT}/**`, async (route) => {
+  await installAuthorFixture(page)
+  await page.route(url => url.origin === API_ROOT && /^\/(?:api\/v1\/(?:manage|article-images)|media\/article-images)\//.test(url.pathname), async (route) => {
     const request = route.request()
     const url = new URL(request.url())
+    if (url.pathname.startsWith("/api/")) await expectSessionRequest(request)
     if (url.pathname === "/api/v1/manage/article-types") {
       await route.fulfill({ json: { items: [{ id: 1, name: "工程笔记", image: null, menu: 1, version: 1, createdAt: "2026-07-13T00:00:00Z", updatedAt: null }], page: { number: 1, size: 100, totalItems: 1, totalPages: 1 } } })
       return
@@ -57,6 +59,7 @@ async function installApi(page: Page, scenario: ApiScenario): Promise<void> {
       }
       await route.fulfill({ status: 201, json: {
         id: 101,
+        author: { nickname: author.user.nickname, avatarUrl: author.user.avatarUrl },
         title: typeof body["title"] === "string" && body["title"].length > 0 ? body["title"] : "Edge 测试文章",
         slug: typeof body["slug"] === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(body["slug"]) ? body["slug"] : "edge-test-article",
         digest: typeof body["digest"] === "string" && body["digest"].length > 0 ? body["digest"] : "Edge 测试摘要",
@@ -71,7 +74,7 @@ async function installApi(page: Page, scenario: ApiScenario): Promise<void> {
         version: 1,
         createdAt: "2026-07-14T00:00:00Z",
         updatedAt: null,
-      } })
+      } satisfies Article })
       return
     }
     if (url.pathname === `/api/v1/article-images/${IMAGE_ID}` && request.method() === "DELETE") {
@@ -124,7 +127,7 @@ test("Edge 上传 JPEG 后写入远程 URL，保存成功不删除", async ({ pa
   await expect(page).toHaveURL(/\/author\/articles\/101\/edit$/)
   await expect(page.getByTestId("article-title")).toHaveValue("Edge 图片保存验收")
   await page.screenshot({ path: "../.omo/evidence/task-9-edge-upload-save.png", fullPage: true })
-  await page.getByRole("link", { name: "新文章" }).click()
+  await page.getByRole("link", { name: "新建文章", exact: true }).click()
   await expect(page.getByTestId("article-title")).toHaveValue("")
   await expect(page.getByRole("checkbox", { name: "Vue", exact: true })).not.toBeChecked()
 
@@ -140,15 +143,27 @@ test("Edge 上传 JPEG 后写入远程 URL，保存成功不删除", async ({ pa
 
 test("保存期间不能离开或退出，保存失败后保留原草稿", async ({ page }) => {
   await installApi(page, scenario())
+  const logouts: string[] = []
+  page.on("request", request => { if (new URL(request.url()).pathname === logoutPath) logouts.push(request.url()) })
   const started = Promise.withResolvers<void>()
   const finish = Promise.withResolvers<void>()
   await page.route(`${API_ROOT}/api/v1/manage/articles`, async route => {
+    await expectSessionRequest(route.request())
+    expect(route.request().method()).toBe("POST")
+    const draft = zArticleCreate.parse(route.request().postDataJSON())
+    expect(draft).toMatchObject({ title: "未提交的标题", slug: "existing-slug", content: "待保存正文", status: 1 })
     started.resolve()
     await finish.promise
-    await route.fulfill({ status: 409, json: { detail: "链接名冲突" } })
+    await route.fulfill({ status: 409, contentType: "application/problem+json", json: {
+      type: "https://scyg.blog/problems/already_exists", title: "资源冲突", status: 409, detail: "链接名冲突",
+      instance: "/api/v1/manage/articles", requestId: "save-conflict", errors: {},
+    } satisfies Problem })
   })
   await page.goto("/author/articles/new")
   await page.getByTestId("article-title").fill("未提交的标题")
+  await page.getByTestId("article-slug").fill("existing-slug")
+  await page.getByRole("textbox").last().fill("待保存正文")
+  await expect(page.getByTestId("markdown-layout")).toContainText("待保存正文")
   await page.getByRole("combobox").click()
   await page.getByRole("option", { name: "工程笔记", exact: true }).click()
   await page.getByTestId("save-article").click()
@@ -157,10 +172,13 @@ test("保存期间不能离开或退出，保存失败后保留原草稿", async
   await expect(page.getByText("请等待保存结束后再离开页面").first()).toBeVisible()
   await expect(page).toHaveTitle(/新建文章/)
   await page.getByRole("button", { name: "退出登录" }).click()
+  await expect(page.getByText("请等待保存或图片上传结束").first()).toBeVisible()
   await expect(page).toHaveURL(/\/author\/articles\/new$/)
+  expect(logouts).toEqual([])
   finish.resolve()
   await expect(page.getByText("文章保存冲突").first()).toBeVisible()
   await expect(page.getByTestId("article-title")).toHaveValue("未提交的标题")
+  await expect(page.getByTestId("markdown-layout")).toContainText("待保存正文")
   await page.getByRole("link", { name: "分类与标签" }).click()
   await expect(page).toHaveURL(/\/author\/taxonomy$/)
 })
@@ -170,6 +188,7 @@ test("字典页创建结果不明时显示提交名称，重新读取不重放�
   let writes = 0
   let reads = 0
   await page.route(`${API_ROOT}/api/v1/manage/tags**`, async route => {
+    await expectSessionRequest(route.request())
     if (route.request().method() === "POST") {
       writes++
       await route.fulfill({ status: 503, json: { detail: "服务暂时不可用" } })
@@ -199,6 +218,7 @@ test("字典页改名遇到版本冲突，获取最新名称并重新确认后�
   const versions: string[] = []
   await page.route(`${API_ROOT}/api/v1/manage/article-types**`, async route => {
     const request = route.request()
+    await expectSessionRequest(request)
     const item = {
       id: 1, image: null, menu: 1, createdAt: "2026-07-13T00:00:00Z", updatedAt: null,
       name: versions.length ? "新的分类名" : "工程笔记", version: versions.length + 1,
@@ -268,13 +288,20 @@ test("Edge 保存失败与离页均按 id 取消，DELETE 失败由 TTL 兜底",
 test("退出前使用原会话取消尚未保存的图片，随后清除凭据", async ({ page }) => {
   const api = scenario()
   await installApi(page, api)
+  await installLogout(page)
   await page.goto("/author/articles/new")
   await page.locator('input[type="file"]').first().setInputFiles("public/images/hero-starry.jpg")
   await expect(page.getByTestId("markdown-layout").locator(`img[src="${API_ROOT}${IMAGE_PATH}"]`)).toBeAttached()
   const removed = page.waitForRequest(request => request.method() === "DELETE")
+  const writes: string[] = []
+  page.on("request", request => { if (request.method() !== "GET") writes.push(new URL(request.url()).pathname) })
   await page.getByRole("button", { name: "退出登录" }).click()
-  expect((await removed).headers()["authorization"]).toBe(`Bearer ${authorSession.accessToken}`)
-  await expect(page).toHaveURL(/\/$/)
+  await expectSessionRequest(await removed)
+  await expect(page).toHaveURL(iamLogout)
+  expect(writes).toEqual([`/api/v1/article-images/${IMAGE_ID}`, logoutPath])
+  await page.getByRole("link", { name: "返回博客" }).click()
+  await expect(page).toHaveURL("/")
+  await expect(page.getByRole("link", { name: "登录", exact: true })).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem("scyg.auth.session"))).toBeNull()
   expect(api.requests.deletes).toEqual([`/api/v1/article-images/${IMAGE_ID}`])
 })

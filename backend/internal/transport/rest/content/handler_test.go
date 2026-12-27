@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,10 +25,10 @@ type testFailure string
 func (failure testFailure) Error() string      { return string(failure) }
 func (failure testFailure) StableCode() string { return string(failure) }
 
-type testLoginHandler struct{}
+type testLoginHandler struct{ restcontent.LoginHandler }
 
 func (testLoginHandler) Login(context.Context, generated.LoginRequestObject) (generated.LoginResponseObject, error) {
-	return generated.Login200JSONResponse{AccessToken: "test-token", TokenType: generated.Bearer}, nil
+	return generated.Login303Response{Headers: generated.Login303ResponseHeaders{Location: "https://iam.example.test/login"}}, nil
 }
 
 const permissionDenied testFailure = "permission_denied"
@@ -46,7 +47,10 @@ type testService struct {
 	lastTypePatch         taxonomy.PatchArticleType
 }
 
-func (*testService) Get(context.Context, article.Get) (article.Result, error) {
+func (service *testService) Get(_ context.Context, query article.Get) (article.Result, error) {
+	if service.article.ID == query.ID && service.article.Status == "published" {
+		return service.article, nil
+	}
 	return article.Result{}, errors.New("not found")
 }
 
@@ -72,7 +76,7 @@ func (service *testService) GetArticleType(_ context.Context, query taxonomy.Get
 	return taxonomy.ArticleTypeResult{ID: query.ID, Name: "News"}, nil
 }
 
-func (*testService) ListArticleTypes(context.Context, taxonomy.ListArticleTypes) (taxonomy.ArticleTypePage, error) {
+func (*testService) ListManageArticleTypes(context.Context, taxonomy.ListArticleTypes) (taxonomy.ArticleTypePage, error) {
 	return taxonomy.ArticleTypePage{}, nil
 }
 
@@ -88,7 +92,7 @@ func (*testService) GetTag(context.Context, taxonomy.GetTag) (taxonomy.TagResult
 	return taxonomy.TagResult{}, errors.New("not found")
 }
 
-func (*testService) ListTags(context.Context, taxonomy.ListTags) (taxonomy.TagPage, error) {
+func (*testService) ListManageTags(context.Context, taxonomy.ListTags) (taxonomy.TagPage, error) {
 	return taxonomy.TagPage{}, nil
 }
 
@@ -179,7 +183,7 @@ func (*testService) GetMedia(context.Context, image.Get) (image.Media, error) {
 func Test_ContentREST_missing_If_Match_returns_RFC9457_428(t *testing.T) {
 	// Given
 	router, service := testRouter(t)
-	request := httptest.NewRequest(http.MethodDelete, "/api/v1/manage/articles/1?secret=hidden", nil)
+	request := contentRequest(http.MethodDelete, "/api/v1/manage/articles/1?secret=hidden", nil)
 	request = request.WithContext(observability.WithRequestFields(request.Context(), observability.RequestFields{RequestID: "req-10"}))
 	response := httptest.NewRecorder()
 
@@ -216,7 +220,7 @@ func Test_ContentREST_default_DenyAll_returns_403_without_persistence(t *testing
 	// Given
 	router, service := testRouter(t)
 	body := `{"articleTypeId":1,"title":"Title","slug":"title","digest":"Digest","content":"Body","tagIds":[1],"status":1}`
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/manage/articles", strings.NewReader(body))
+	request := contentRequest(http.MethodPost, "/api/v1/manage/articles", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 
@@ -235,33 +239,30 @@ func Test_ContentREST_default_DenyAll_returns_403_without_persistence(t *testing
 func Test_ContentREST_NewHandler_rejects_typed_nil_services(t *testing.T) {
 	// Given
 	var typedNil *testService
+	var nilProfiles testProfiles
 	nonNil := &testService{}
 
 	// When
-	_, queryErr := restcontent.NewHandler(typedNil, nonNil, nonNil, nonNil, nonNil, image.DefaultPolicy())
-	_, commandErr := restcontent.NewHandler(nonNil, typedNil, nonNil, nonNil, nonNil, image.DefaultPolicy())
+	_, queryErr := restcontent.NewHandler(typedNil, nonNil, nonNil, nonNil, nonNil, image.DefaultPolicy(), testProfiles{})
+	_, commandErr := restcontent.NewHandler(nonNil, typedNil, nonNil, nonNil, nonNil, image.DefaultPolicy(), testProfiles{})
+	_, profileErr := restcontent.NewHandler(nonNil, nonNil, nonNil, nonNil, nonNil, image.DefaultPolicy(), nilProfiles)
 
 	// Then
-	if queryErr == nil || commandErr == nil {
-		t.Fatalf("typed nil errors = (%v, %v), want both non-nil", queryErr, commandErr)
+	if queryErr == nil || commandErr == nil || profileErr == nil {
+		t.Fatalf("typed nil errors = (%v, %v, %v), want all non-nil", queryErr, commandErr, profileErr)
 	}
 }
 
 func Test_ContentREST_registersInjectedLoginHandler(t *testing.T) {
 	router, _ := testRouter(t)
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"username":"admin","password":"secret"}`))
-	request.Header.Set("Content-Type", "application/json")
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/auth/login", nil)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
-	if response.Code != http.StatusOK {
+	if response.Code != http.StatusSeeOther {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	var body generated.LoginResponse
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if body.AccessToken != "test-token" || body.TokenType != generated.Bearer {
-		t.Fatalf("login response=%#v", body)
+	if response.Header().Get("Location") != "https://iam.example.test/login" || response.Body.Len() != 0 {
+		t.Fatal("login must redirect to the injected IAM location without a response body")
 	}
 }
 
@@ -272,10 +273,34 @@ func testRouter(t *testing.T) (*gin.Engine, *testService) {
 	return routerForService(t, service), service
 }
 
+// 直接挂载内容路由的测试仍需通过生成的契约校验，公开读取不带作者头。
+func contentRequest(method, path string, body io.Reader) *http.Request {
+	request := httptest.NewRequest(method, path, body)
+	if strings.HasPrefix(path, "/api/v1/manage/") {
+		request.Header.Set("X-Expected-User-Id", testAuthorID)
+	}
+	return request
+}
+
+func getContentJSON(t *testing.T, router http.Handler, path string, target any) {
+	t.Helper()
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, contentRequest(http.MethodGet, path, nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET %s: status=%d body=%s", path, response.Code, response.Body.String())
+	}
+	// 普通反序列化会静默忽略误传给客户端的私有字段。
+	decoder := json.NewDecoder(response.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		t.Fatalf("GET %s: %v", path, err)
+	}
+}
+
 func routerForService(t *testing.T, service *testService) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	handler, err := restcontent.NewHandler(service, service, service, service, service, image.DefaultPolicy())
+	handler, err := restcontent.NewHandler(service, service, service, service, service, image.DefaultPolicy(), articleProfiles())
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
 	}

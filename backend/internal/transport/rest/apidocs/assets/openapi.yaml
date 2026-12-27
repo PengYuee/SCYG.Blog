@@ -2,11 +2,18 @@ openapi: 3.0.3
 info:
   title: SCYG Blog Content API
   version: 1.0.0
-  description: "SCYG 博客内容 API，提供公开读取和受授权保护的写入。"
+  description: |
+    SCYG 博客内容 API，提供公开读取和受授权保护的管理操作。
+    管理文章读取要求 article.read；创建、修订、发布、归档、删除分别要求 article.create、article.edit、article.publish、article.archive、article.delete。直接创建已发布文章同时要求创建和发布权限。
+    字典管理要求 taxonomy.manage。上传图片与读取编辑器选项要求创建或编辑权限；正式图片可跨文章共享，临时图片和待回收图片仅限上传者提交。
+    作者 AI 及作者任务访问同时要求 ai.use 和 article.read，任务操作仅限原主体及原内容范围。
+    使用 Blog 会话 Cookie 的写请求（包括退出、图片上传和任务变更）必须携带与可信外部源一致的 `Origin` 和 `X-CSRF-Protection: 1`。
+    正式用户的业务请求（含管理读取、作者 AI 和事件重订）必须携带唯一的 `X-Expected-User-Id`，值为当前页面从 `/api/v1/auth/me` 确认的 `user.id`。认证成功后若该头缺失、重复或与本次主体不符，返回 403 Problem，不执行业务操作。客户端重新确认会话，不自动重放写入。认证接口、公开和匿名请求不使用此条件。
+    会话失效返回 401；权限不足或同源写请求校验失败返回 403；IAM 或会话存储暂不可用返回 503。除主动退出外，503 不表示会话失效。
 servers:
   - url: /
 security:
-  - bearerAuth: []
+  - sessionCookie: []
 tags:
   - name: Articles
     description: "文章读取与维护。"
@@ -19,35 +26,109 @@ tags:
   - name: Auth
     description: "身份认证。"
   - name: Agent
-    description: "JWT 保护的 Agent Run 创建、查询、交互、取消和 SSE 订阅。"
+    description: "作者使用 Blog 会话，公共搜索使用独立匿名 Bearer。共用的 Run 查询、事件订阅和取消接口收到显式 Bearer 时只校验匿名凭证，失败不回退到 Cookie；未携带时使用 Blog 会话。"
 paths:
   /api/v1/auth/login:
-    post:
-      operationId: login
+    get:
+      operationId: Login
       tags: [Auth]
       security: []
-      summary: "登录并获取访问令牌"
-      description: "使用用户名和密码验证用户身份，成功后返回短期 Bearer JWT。"
-      requestBody:
-        description: "用户登录凭据。"
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LoginRequest'
+      summary: "跳转到 IAM 登录"
+      description: "浏览器直接导航到此入口。Blog 保存绑定当前浏览器的一次性登录上下文，再跳转到 IAM。"
+      parameters:
+        - name: returnTo
+          in: query
+          description: "登录后返回的本站页面路径。缺省或不安全时返回首页。"
+          schema:
+            type: string
       responses:
-        '200':
-          description: "登录成功。"
-          content:
-            application/json:
+        '303':
+          description: "跳转到 IAM 授权地址。"
+          headers:
+            Location:
+              required: true
               schema:
-                $ref: '#/components/schemas/LoginResponse'
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /api/v1/auth/callback:
+    get:
+      operationId: AuthCallback
+      tags: [Auth]
+      security: []
+      summary: "处理 IAM 登录回调"
+      description: "后端直接读取 OIDC 回调查询参数（state、code 或 error），按浏览器和 state 一次性校验登录上下文。验证身份和准入、关联本地用户并保存会话成功后，才设置会话代次和对应的会话值 Cookie。"
+      responses:
+        '303':
+          description: "登录成功后跳转到登录前保存的本站页面或首页；登录失败时跳转到 `/login?error=...`。"
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /api/v1/auth/me:
+    get:
+      operationId: GetSession
+      tags: [Auth]
+      summary: "恢复当前 Blog 会话"
+      description: "返回本地用户、展示资料和当前有效权限，不返回 IAM 令牌。展示资料暂不可用时使用占位资料。"
+      responses:
+        '200':
+          description: "当前会话有效。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /api/v1/auth/logout:
+    post:
+      operationId: Logout
+      tags: [Auth]
+      summary: "结束本站会话并获取 IAM 退出地址"
+      description: "通过同源写请求校验后，Blog 尝试终止本站会话并清理对应 Cookie。只要响应包含 logoutUrl，浏览器就须继续导航到该地址；本站退出成功不代表 IAM 已全局退出。"
+      responses:
+        '200':
+          description: "本站会话已终止。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogoutResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: "若无法确认本站会话已删除，但已清理对应 Cookie，返回 application/json，浏览器仍须导航到 logoutUrl 继续 IAM 退出。若无法提供 IAM 退出地址，返回 application/problem+json。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogoutResponse'
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/articles:
     get:
       operationId: listArticles
@@ -98,6 +179,8 @@ paths:
           $ref: '#/components/responses/InternalError'
 
   /api/v1/manage/articles:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
     get:
       operationId: listManageArticles
       tags: [Articles]
@@ -123,6 +206,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
     post:
       operationId: createManageArticle
       tags: [Articles]
@@ -160,9 +245,12 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
 
   /api/v1/manage/articles/{articleId}:
     parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
       - $ref: '#/components/parameters/ArticleID'
     get:
       operationId: getManageArticle
@@ -187,6 +275,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
     patch:
       operationId: patchManageArticle
       tags: [Articles]
@@ -227,6 +317,8 @@ paths:
           $ref: '#/components/responses/PreconditionRequired'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
     delete:
       operationId: deleteManageArticle
       tags: [Articles]
@@ -243,14 +335,20 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '412':
           $ref: '#/components/responses/PreconditionFailed'
         '428':
           $ref: '#/components/responses/PreconditionRequired'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
 
   /api/v1/manage/articles/{articleId}/publish:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
     post:
       operationId: publishManageArticle
       tags: [Articles]
@@ -275,14 +373,20 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '412':
           $ref: '#/components/responses/PreconditionFailed'
         '428':
           $ref: '#/components/responses/PreconditionRequired'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
 
   /api/v1/manage/articles/{articleId}/archive:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
     post:
       operationId: archiveManageArticle
       tags: [Articles]
@@ -307,12 +411,16 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '412':
           $ref: '#/components/responses/PreconditionFailed'
         '428':
           $ref: '#/components/responses/PreconditionRequired'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
   /api/v1/article-types:
     get:
       operationId: listPublicArticleTypes
@@ -403,7 +511,65 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+  /api/v1/manage/options/article-types:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
+    get:
+      operationId: listArticleTypeOptions
+      tags: [ArticleTypes]
+      summary: "选择文章分类"
+      description: "供文章创建或编辑使用，包含尚未公开使用的有效分类。"
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: "分类选项。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaxonomyOptionList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /api/v1/manage/options/tags:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
+    get:
+      operationId: listTagOptions
+      tags: [Tags]
+      summary: "选择文章标签"
+      description: "供文章创建或编辑使用，包含尚未公开使用的有效标签。"
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: "标签选项。"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaxonomyOptionList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
   /api/v1/manage/article-types:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
     get:
       operationId: listManageArticleTypes
       tags: [ArticleTypes]
@@ -429,6 +595,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
     post:
       operationId: createManageArticleType
       tags: [ArticleTypes]
@@ -463,8 +631,11 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
   /api/v1/manage/article-types/{articleTypeId}:
     parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
       - $ref: '#/components/parameters/ArticleTypeID'
     get:
       operationId: getManageArticleType
@@ -489,6 +660,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
     patch:
       operationId: patchManageArticleType
       tags: [ArticleTypes]
@@ -529,6 +702,8 @@ paths:
           $ref: '#/components/responses/PreconditionRequired'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
     delete:
       operationId: deleteManageArticleType
       tags: [ArticleTypes]
@@ -553,7 +728,11 @@ paths:
           $ref: '#/components/responses/PreconditionRequired'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
   /api/v1/manage/tags:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
     get:
       operationId: listManageTags
       tags: [Tags]
@@ -579,6 +758,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
     post:
       operationId: createManageTag
       tags: [Tags]
@@ -613,8 +794,11 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
   /api/v1/manage/tags/{tagId}:
     parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
       - $ref: '#/components/parameters/TagID'
     get:
       operationId: getManageTag
@@ -639,6 +823,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
     patch:
       operationId: patchManageTag
       tags: [Tags]
@@ -679,6 +865,8 @@ paths:
           $ref: '#/components/responses/PreconditionRequired'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
     delete:
       operationId: deleteManageTag
       tags: [Tags]
@@ -703,7 +891,11 @@ paths:
           $ref: '#/components/responses/PreconditionRequired'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
   /api/v1/manage/article-images:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
     post:
       operationId: createManageArticleImage
       tags: [ArticleImages]
@@ -744,8 +936,11 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
   /api/v1/article-images/{imageId}:
     parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
       - $ref: '#/components/parameters/ArticleImageID'
     delete:
       operationId: deleteArticleImage
@@ -767,6 +962,8 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
   /media/article-images/{storageKey}:
     parameters:
       - $ref: '#/components/parameters/ArticleImageStorageKey'
@@ -835,7 +1032,7 @@ paths:
       operationId: agentPublicSearch
       tags: [Agent]
       summary: "创建匿名公共搜索 Run"
-      description: "只接受匿名公共搜索 Bearer，不接受作者 JWT，即使作者已登录也使用独立匿名凭证。服务端固定 capability=search 和公开内容范围，客户端不能选择或覆盖；只读取已发布且未删除的公开文章。query 和 max_results 还须遵守凭证签发响应的 queryMaxChars 和 maxResults，超限返回 400。成功返回 202 和统一 Run 快照，不表示执行完成；公共搜索或 Agent 集成关闭时返回 404。请求频率、每日额度或公共接纳容量不足返回 429；依赖不可用返回 503，不降级为不受限制的搜索。结果未知时只用原凭证、原 key 和原 body 重试，不自动创建新操作。"
+      description: "只接受匿名公共搜索 Bearer，忽略 Blog 会话。服务端固定 capability=search 和公开内容范围，客户端不能选择或覆盖；只读取已发布且未删除的公开文章。query 和 max_results 还须遵守凭证签发响应的 queryMaxChars 和 maxResults，超限返回 400。成功返回 202 和统一 Run 快照，不表示执行完成；公共搜索或 Agent 集成关闭时返回 404。请求频率、每日额度或公共接纳容量不足返回 429；依赖不可用返回 503，不降级为不受限制的搜索。结果未知时只用原凭证、原 key 和原 body 重试，不自动创建新操作。"
       security:
         - PublicSearchBearerAuth: []
       parameters:
@@ -875,11 +1072,13 @@ paths:
         default:
           $ref: '#/components/responses/AgentError'
   /api/v1/ai/search:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
     post:
       operationId: agentSearch
       tags: [Agent]
       summary: "创建搜索 Run"
-      description: "使用 Blog Bearer JWT 创建 Run，路径固定 capability 为 `search`，请求内容不能覆盖该值。请求体可为任意 JSON 值（包括 null），原始 JSON 字节透传给 Agent；Blog 不解释业务字段，也不提供 Recipe、模型、Tool、Skill、Runtime 或 HITL 的独立选择参数。成功返回 202 和统一 Run 快照，不表示执行完成。Agent 集成关闭时返回 404。"
+      description: "使用 Blog 会话创建 Run，路径固定 capability 为 `search`，请求内容不能覆盖该值。请求体可为任意 JSON 值（包括 null），原始 JSON 字节透传给 Agent；Blog 不解释业务字段，也不提供 Recipe、模型、Tool、Skill、Runtime 或 HITL 的独立选择参数。成功返回 202 和统一 Run 快照，不表示执行完成。Agent 集成关闭时返回 404。"
       parameters:
         - $ref: '#/components/parameters/AgentIdempotencyKey'
       requestBody:
@@ -918,11 +1117,13 @@ paths:
         default:
           $ref: '#/components/responses/AgentError'
   /api/v1/ai/write:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
     post:
       operationId: agentWrite
       tags: [Agent]
       summary: "创建写作 Run"
-      description: "使用 Blog Bearer JWT 创建 Run，路径固定 capability 为 `write`，请求内容不能覆盖该值。请求体可为任意 JSON 值（包括 null），原始 JSON 字节透传给 Agent；Blog 不解释业务字段，也不提供 Recipe、模型、Tool、Skill、Runtime 或 HITL 的独立选择参数。成功返回 202 和统一 Run 快照，不表示执行完成。Agent 集成关闭时返回 404。"
+      description: "使用 Blog 会话创建 Run，路径固定 capability 为 `write`，请求内容不能覆盖该值。请求体可为任意 JSON 值（包括 null），原始 JSON 字节透传给 Agent；Blog 不解释业务字段，也不提供 Recipe、模型、Tool、Skill、Runtime 或 HITL 的独立选择参数。成功返回 202 和统一 Run 快照，不表示执行完成。Agent 集成关闭时返回 404。"
       parameters:
         - $ref: '#/components/parameters/AgentIdempotencyKey'
       requestBody:
@@ -961,11 +1162,13 @@ paths:
         default:
           $ref: '#/components/responses/AgentError'
   /api/v1/ai/polish:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
     post:
       operationId: agentPolish
       tags: [Agent]
       summary: "创建润色 Run"
-      description: "使用 Blog Bearer JWT 创建 Run，路径固定 capability 为 `polish`，请求内容不能覆盖该值。请求体可为任意 JSON 值（包括 null），原始 JSON 字节透传给 Agent；Blog 不解释业务字段，也不提供 Recipe、模型、Tool、Skill、Runtime 或 HITL 的独立选择参数。成功返回 202 和统一 Run 快照，不表示执行完成。Agent 集成关闭时返回 404。"
+      description: "使用 Blog 会话创建 Run，路径固定 capability 为 `polish`，请求内容不能覆盖该值。请求体可为任意 JSON 值（包括 null），原始 JSON 字节透传给 Agent；Blog 不解释业务字段，也不提供 Recipe、模型、Tool、Skill、Runtime 或 HITL 的独立选择参数。成功返回 202 和统一 Run 快照，不表示执行完成。Agent 集成关闭时返回 404。"
       parameters:
         - $ref: '#/components/parameters/AgentIdempotencyKey'
       requestBody:
@@ -1004,11 +1207,13 @@ paths:
         default:
           $ref: '#/components/responses/AgentError'
   /api/v1/ai/chat:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
     post:
       operationId: agentChat
       tags: [Agent]
       summary: "创建对话 Run"
-      description: "使用 Blog Bearer JWT 创建 Run，路径固定 capability 为 `chat`，请求内容不能覆盖该值。请求体可为任意 JSON 值（包括 null），原始 JSON 字节透传给 Agent；Blog 不解释业务字段，也不提供 Recipe、模型、Tool、Skill、Runtime 或 HITL 的独立选择参数。成功返回 202 和统一 Run 快照，不表示执行完成。Agent 集成关闭时返回 404。"
+      description: "使用 Blog 会话创建 Run，路径固定 capability 为 `chat`，请求内容不能覆盖该值。请求体可为任意 JSON 值（包括 null），原始 JSON 字节透传给 Agent；Blog 不解释业务字段，也不提供 Recipe、模型、Tool、Skill、Runtime 或 HITL 的独立选择参数。成功返回 202 和统一 Run 快照，不表示执行完成。Agent 集成关闭时返回 404。"
       parameters:
         - $ref: '#/components/parameters/AgentIdempotencyKey'
       requestBody:
@@ -1047,14 +1252,16 @@ paths:
         default:
           $ref: '#/components/responses/AgentError'
   /api/v1/runs/{runId}:
+    parameters:
+      - $ref: '#/components/parameters/RunExpectedUser'
     get:
       operationId: agentGet
       tags: [Agent]
       summary: "查询 Run 和最终结果"
-      description: "使用 Blog Bearer JWT 或匿名公共搜索 Bearer 查询当前 Run；服务端校验主体、owner 和冻结的内容范围，匿名凭证只允许自己的公共搜索 Run。Run 不存在、非 owner 或范围不允许均返回 404。最终结果在此响应中读取，不提供独立 result 接口；HTTP 快照不暴露内部 contentScope。Agent 集成关闭时返回 404。"
+      description: "使用 Blog 会话或匿名公共搜索 Bearer 查询当前 Run；服务端校验主体、owner 和冻结的内容范围，匿名凭证只允许自己的公共搜索 Run。Run 不存在、非 owner 或范围不允许均返回 404。最终结果在此响应中读取，不提供独立 result 接口；HTTP 快照不暴露内部 contentScope。Agent 集成关闭时返回 404。"
       security:
-        - bearerAuth: []
         - PublicSearchBearerAuth: []
+        - sessionCookie: []
       parameters:
         - $ref: '#/components/parameters/AgentRunID'
       responses:
@@ -1081,14 +1288,16 @@ paths:
         default:
           $ref: '#/components/responses/AgentError'
   /api/v1/runs/{runId}/events:
+    parameters:
+      - $ref: '#/components/parameters/RunExpectedUser'
     get:
       operationId: agentEvents
       tags: [Agent]
       summary: "订阅 Run 事件流"
-      description: "使用 fetch 和 ReadableStream 携带 Blog Bearer JWT 或匿名公共搜索 Bearer 读取 SSE，不使用 Cookie、URL token 或原生 EventSource。先查询 Run 校验主体、owner 和冻结范围，匿名凭证只允许自己的公共搜索 Run，再订阅；Agent 确认订阅建立后才提交 HTTP 200，不等待首条业务事件，建立前失败返回 Problem Details。Agent 的完整 SSE frame（含 event、id、data、注释和 heartbeat）原样转发并逐条 flush；Blog 不重建事件、不生成序号或 heartbeat，不把 gRPC metadata/trailers 转为 HTTP headers。匿名连接还受共享连接租约限制，续租失权时关闭流。订阅建立后连续未收到任何 frame 达 idle timeout、流结束或异常时直接关闭，不生成 stream_error。断线后查询 Run：非终态重新订阅，终态停止订阅。Agent 集成关闭时返回 404。"
+      description: "使用 fetch 和 ReadableStream 读取 SSE，作者携带同源会话 Cookie，匿名订阅只携带公共搜索 Bearer，不使用 URL token 或原生 EventSource。先查询 Run 校验主体、owner 和冻结范围，匿名凭证只允许自己的公共搜索 Run，再订阅；Agent 确认订阅建立后才提交 HTTP 200，不等待首条业务事件，建立前失败返回 Problem Details。Agent 的完整 SSE frame（含 event、id、data、注释和 heartbeat）原样转发并逐条 flush；Blog 不重建事件、不生成序号或 heartbeat，不把 gRPC metadata/trailers 转为 HTTP headers。匿名连接还受共享连接租约限制，续租失权时关闭流。订阅建立后连续未收到任何 frame 达 idle timeout、流结束或异常时直接关闭，不生成 stream_error。断线后查询 Run：非终态重新订阅，终态停止订阅。重连须重新鉴权，401 或 403 不自动重试或切换身份。Agent 集成关闭时返回 404。"
       security:
-        - bearerAuth: []
         - PublicSearchBearerAuth: []
+        - sessionCookie: []
       parameters:
         - $ref: '#/components/parameters/AgentRunID'
         - $ref: '#/components/parameters/AgentEventCursor'
@@ -1117,11 +1326,13 @@ paths:
         default:
           $ref: '#/components/responses/AgentError'
   /api/v1/runs/{runId}/resume:
+    parameters:
+      - $ref: '#/components/parameters/ExpectedUser'
     post:
       operationId: agentResume
       tags: [Agent]
       summary: "恢复待交互 Run"
-      description: "使用 Blog Bearer JWT 提交交互决定，Agent 校验 owner、交互类型、决定内容和恢复条件，Blog 不解释 decision 或 payload。payload 省略与显式 null 分别透传；同 key 重试按成功记录重放。交互已处理后以新 key 再提交返回 409，不覆盖原决定。Run 不存在和非 owner 均返回 404。Agent 集成关闭时返回 404。"
+      description: "使用 Blog 会话提交交互决定，Agent 校验 owner、交互类型、决定内容和恢复条件，Blog 不解释 decision 或 payload。payload 省略与显式 null 分别透传；同 key 重试按成功记录重放。交互已处理后以新 key 再提交返回 409，不覆盖原决定。Run 不存在和非 owner 均返回 404。Agent 集成关闭时返回 404。"
       parameters:
         - $ref: '#/components/parameters/AgentRunID'
         - $ref: '#/components/parameters/AgentIdempotencyKey'
@@ -1160,14 +1371,16 @@ paths:
         default:
           $ref: '#/components/responses/AgentError'
   /api/v1/runs/{runId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/RunExpectedUser'
     post:
       operationId: agentCancel
       tags: [Agent]
       summary: "取消 Run"
-      description: "使用 Blog Bearer JWT 或匿名公共搜索 Bearer，请求不得包含 body。服务端校验主体、owner 和冻结范围，匿名凭证只允许自己的公共搜索 Run。Agent 设置取消栅栏后立即返回 cancelled，不再发起新的 Tool 调用；在途 Blog 写入可以完成且结果保留，但不再将 Run 推进为成功。已 cancelled 的 Run 使用新 key 再取消返回当前 Run；已 succeeded 或 failed 的 Run 返回 409。Run 不存在、非 owner 或范围不允许均返回 404。Agent 集成关闭时返回 404。"
+      description: "使用 Blog 会话或匿名公共搜索 Bearer，请求不得包含 body。服务端校验主体、owner 和冻结范围，匿名凭证只允许自己的公共搜索 Run。Agent 设置取消栅栏后立即返回 cancelled，不再发起新的 Tool 调用；在途 Blog 写入可以完成且结果保留，但不再将 Run 推进为成功。已 cancelled 的 Run 使用新 key 再取消返回当前 Run；已 succeeded 或 failed 的 Run 返回 409。Run 不存在、非 owner 或范围不允许均返回 404。Agent 集成关闭时返回 404。"
       security:
-        - bearerAuth: []
         - PublicSearchBearerAuth: []
+        - sessionCookie: []
       parameters:
         - $ref: '#/components/parameters/AgentRunID'
         - $ref: '#/components/parameters/AgentIdempotencyKey'
@@ -1198,15 +1411,32 @@ paths:
           $ref: '#/components/responses/AgentError'
 components:
   securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
+    sessionCookie:
+      description: "浏览器须同时携带两枚主机限定的 Secure Cookie。`__Host-blog-session` 仅选择当前会话代次，实际会话值保存在对应的 HttpOnly Cookie `__Host-blog-session-<generation>` 中。迟到的 401 只能清理原请求对应代次的会话值，不能清除选择器或新会话。业务请求的 `X-Expected-User-Id` 仅作一致性检查，不能指定身份或授予权限。"
+      type: apiKey
+      in: cookie
+      name: __Host-blog-session
     PublicSearchBearerAuth:
-      description: "由公共 AI session 签发的 opaque Bearer，只授权匿名主体自己的公共搜索和 Run 查询、事件、取消；独立用途和验签上下文，不是作者 JWT，不能调用 Resume 或管理接口。"
+      description: "由公共 AI session 签发的 opaque Bearer，只授权匿名主体自己的公共搜索和 Run 查询、事件、取消；不能调用 Resume 或管理接口。"
       type: http
       scheme: bearer
   parameters:
+    ExpectedUser:
+      name: X-Expected-User-Id
+      in: header
+      required: true
+      description: "本页已确认的本站用户 ID，须与会话主体一致。"
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{32}$'
+    RunExpectedUser:
+      name: X-Expected-User-Id
+      in: header
+      required: false
+      description: "使用正式会话时必填，与本页已确认的本站用户 ID 一致；匿名 Bearer 请求不携带。"
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{32}$'
     AgentRunID:
       description: "Agent 生成的不透明 URL-safe ASCII 标识，长度 1–128；只允许 A–Z、a–z、0–9、点、下划线、波浪号、连字符，不能等于 . 或 ..。"
       name: runId
@@ -1385,7 +1615,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     AgentError:
-      description: "RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：作者 JWT 或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。"
+      description: "RFC 9457 错误响应。HTTP 400：非法 ID、key、JSON 或请求结构，或 Agent INVALID_ARGUMENT；401：Blog 会话或匿名公共搜索凭证缺失、无效、过期、用途不匹配，或 UNAUTHENTICATED；403：Blog 预期用户、操作权限或同源写请求校验未通过；404：集成关闭、NOT_FOUND 或 PERMISSION_DENIED（含非 owner 或内容范围不允许）；409：ALREADY_EXISTS、ABORTED 或 FAILED_PRECONDITION；413：body 超过 1 MiB；415：创建或 Resume 的 Content-Type 缺失或不是 application/json；429：RESOURCE_EXHAUSTED 或共享公共限制；503：IAM、共享 Redis 等依赖不可用、UNAVAILABLE 或 DEADLINE_EXCEEDED；其他 Agent 错误为 500。建立 SSE 之前同样适用，提交 200 后仅关闭流。Agent 提供的公开 code、message 已脱敏，缺失时使用本地通用消息；不透传 Provider 原始错误、数据库信息、密钥或敏感 Tool 参数。"
       content:
         application/problem+json:
           schema:
@@ -1403,7 +1633,13 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Forbidden:
-      description: "HTTP `403`，写操作授权被拒绝。"
+      description: "HTTP `403`，应用准入、预期用户、操作权限或同源写请求校验未通过。"
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    AuthUnavailable:
+      description: "HTTP `503`，IAM 或会话存储暂不可用，不表示会话已失效。"
       content:
         application/problem+json:
           schema:
@@ -1576,40 +1812,47 @@ components:
         payload:
           description: "可选的任意 JSON 决定内容；省略与显式 null 含义不同，Blog 保留该区别。"
           nullable: true
-    LoginRequest:
-      description: "用户名和密码登录凭据。"
+    AuthUser:
+      description: "本站用户及 IAM 展示资料。"
       type: object
       additionalProperties: false
-      required: [username, password]
+      required: [id, nickname, avatarUrl]
       properties:
-        username:
-          description: "登录用户名。"
+        id:
+          description: "Blog 本地用户标识。"
           type: string
-          minLength: 1
-          maxLength: 64
-        password:
-          description: "登录密码，不在错误响应中回显。"
+        nickname:
           type: string
-          minLength: 1
-          maxLength: 256
-    LoginResponse:
-      description: "短期访问令牌。"
+        avatarUrl:
+          type: string
+    AuthSession:
+      description: "当前用户在 Blog 的会话和权限。"
       type: object
       additionalProperties: false
-      required: [accessToken, tokenType, expiresAt]
+      required: [user, allPermissions, permissions, settingsUrl]
       properties:
-        accessToken:
-          description: "短期 Bearer 访问令牌。"
+        user:
+          $ref: '#/components/schemas/AuthUser'
+        allPermissions:
+          description: "是否拥有本应用全部权限。"
+          type: boolean
+        permissions:
+          description: "本应用的有效权限编码列表。"
+          type: array
+          items:
+            type: string
+        settingsUrl:
+          description: "IAM 个人设置页面地址。"
           type: string
-          minLength: 1
-        tokenType:
-          description: "令牌类型：`Bearer` 表示 HTTP Bearer 认证。"
+    LogoutResponse:
+      description: "浏览器继续 IAM 退出所需的导航信息，不表示本站会话已确认删除。"
+      type: object
+      additionalProperties: false
+      required: [logoutUrl]
+      properties:
+        logoutUrl:
+          description: "浏览器继续完成 IAM 退出的地址。"
           type: string
-          enum: [Bearer]
-        expiresAt:
-          description: "令牌过期时间。"
-          type: string
-          format: date-time
     ArticleImageID:
       description: "正文图片标识，固定为 32 位小写十六进制字符串。"
       type: string
@@ -1862,12 +2105,46 @@ components:
             $ref: '#/components/schemas/PublicTag'
         page:
           $ref: '#/components/schemas/PageInfo'
+    TaxonomyOption:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id:
+          $ref: '#/components/schemas/PositiveID'
+        name:
+          type: string
+          minLength: 1
+    TaxonomyOptionList:
+      type: object
+      additionalProperties: false
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TaxonomyOption'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+    ArticleAuthor:
+      description: "原作者公开署名。资料不可用时使用占位昵称和空头像地址。"
+      type: object
+      additionalProperties: false
+      required: [nickname, avatarUrl]
+      properties:
+        nickname:
+          type: string
+          minLength: 1
+        avatarUrl:
+          type: string
     Article:
       description: "文章资源，包含所属类型、标签关系、状态、计数、版本和 UTC 时间。"
       type: object
       additionalProperties: false
-      required: [id, title, slug, digest, content, articleTypeId, articleType, tagIds, status, support, comment, visited, version, createdAt, updatedAt]
+      required: [id, author, title, slug, digest, content, articleTypeId, articleType, tagIds, status, support, comment, visited, version, createdAt, updatedAt]
       properties:
+        author:
+          $ref: '#/components/schemas/ArticleAuthor'
         title:
           description: "标题。"
           type: string

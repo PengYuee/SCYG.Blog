@@ -8,6 +8,9 @@ import (
 
 // GetTag reads one non-deleted tag.
 func (service *Service) GetTag(ctx context.Context, query GetTag) (TagResult, error) {
+	if err := service.authorizer.Authorize(ctx, ActionManageTag, content.Resource{Kind: "tag", ID: query.ID}); err != nil {
+		return TagResult{}, permission()
+	}
 	if err := parseID(query.ID, "tag_id"); err != nil {
 		return TagResult{}, err
 	}
@@ -18,8 +21,7 @@ func (service *Service) GetTag(ctx context.Context, query GetTag) (TagResult, er
 	return tagResult(entity), nil
 }
 
-// ListTags reads filtered and paginated tags.
-func (service *Service) ListTags(ctx context.Context, query ListTags) (TagPage, error) {
+func (service *Service) listTags(ctx context.Context, query ListTags) (TagPage, error) {
 	if err := validPage(query.Page, query.PageSize, query.Sort); err != nil {
 		return TagPage{}, err
 	}
@@ -35,7 +37,15 @@ func (service *Service) ListManageTags(ctx context.Context, input ListTags) (Tag
 	if err := service.authorizer.Authorize(ctx, ActionManageTag, content.Resource{Kind: "tag"}); err != nil {
 		return TagPage{}, permission()
 	}
-	return service.ListTags(ctx, input)
+	return service.listTags(ctx, input)
+}
+
+// ListTagOptions 允许编辑器选用未在公开文章中出现的标签。
+func (service *Service) ListTagOptions(ctx context.Context, input ListTags) (TagPage, error) {
+	if err := service.authorizer.Authorize(ctx, ActionSelectTaxonomy, content.Resource{Kind: "tag"}); err != nil {
+		return TagPage{}, permission()
+	}
+	return service.listTags(ctx, input)
 }
 
 // TagsByIDs resolves only the tags linked by a bounded article projection.

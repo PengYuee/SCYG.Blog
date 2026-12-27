@@ -5,9 +5,10 @@ import (
 
 	generated "github.com/PengYuee/SCYG.Blog/backend/internal/generated/openapi"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/article"
+	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/user"
 )
 
-func articleDTO(item article.Result) (generated.Article, error) {
+func mapArticle(item article.Result, profile user.Profile) (generated.Article, error) {
 	summary := generated.PublicArticleTypeSummary{ID: item.ArticleTypeID, Name: item.ArticleTypeName, Image: item.ArticleTypeImage}
 	// 响应离开应用边界前必须重新校验，防止持久化异常数据突破 OpenAPI 契约。
 	version, err := generatedVersion(item.Version)
@@ -37,19 +38,8 @@ func articleDTO(item article.Result) (generated.Article, error) {
 	default:
 		return generated.Article{}, responseMappingError()
 	}
-	return generated.Article{ID: item.ID, ArticleTypeID: item.ArticleTypeID, ArticleType: summary, Title: item.Title, Slug: item.Slug, Digest: item.Digest, Content: item.Content, Status: status, TagIds: tags, Support: item.Support, Comment: item.Comment, Visited: item.Visited, Version: version, CreatedAt: item.CreatedAt, UpdatedAt: updated}, nil
-}
-
-func articleListDTO(values []article.Result) ([]generated.Article, error) {
-	items := make([]generated.Article, len(values))
-	for index, item := range values {
-		mapped, err := articleDTO(item)
-		if err != nil {
-			return nil, err
-		}
-		items[index] = mapped
-	}
-	return items, nil
+	author := generated.ArticleAuthor{Nickname: profile.Nickname, AvatarURL: profile.AvatarURL}
+	return generated.Article{ID: item.ID, Author: author, ArticleTypeID: item.ArticleTypeID, ArticleType: summary, Title: item.Title, Slug: item.Slug, Digest: item.Digest, Content: item.Content, Status: status, TagIds: tags, Support: item.Support, Comment: item.Comment, Visited: item.Visited, Version: version, CreatedAt: item.CreatedAt, UpdatedAt: updated}, nil
 }
 
 func articleResponseTextInvalid(item article.Result) bool {

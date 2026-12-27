@@ -10,7 +10,7 @@
 
 ## 博客最短启动顺序
 
-1. 准备 PostgreSQL、Blog 数据库与应用账号，按[后端入口](services/backend/README.md)填写 backend/config.local.yaml。本机配置不要提交。
+1. 准备 PostgreSQL 和应用账号。首次接入 IAM 使用独立的空 Blog 数据库，不直接升级旧库。按[后端入口](services/backend/README.md)准备 `backend/config.local.yaml`，本机配置不要提交。
 2. 首次创建配置后按需迁移，已有配置不要覆盖：
 
    ```powershell
@@ -20,18 +20,17 @@
    task migrate:up CONFIG=config.local.yaml
    ```
 
-   第 4 版迁移创建默认活动种子用户，只保存 bcrypt 哈希，见[迁移源](../backend/migrations/000004_users.up.sql)；迁移不会覆盖已有同名用户。本地联调账号统一见[根规则](../AGENTS.md#本地开发与联调账号)，不作为生产部署凭据。健康入口为 `/live` 与 `/ready`，接口定义见 [OpenAPI](../backend/api/openapi.yaml)。
-3. 按[独立启动](infrastructure/apisix.md#独立启动)运行本机 Blog 和 APISIX。Blog 健康检查仅在上游访问，浏览器业务入口由网关提供。使用已有远端数据库和 Redis 时无需启动根 Compose。
-4. 在另一个终端启动前端：
+   迁移不再创建默认登录账号。[第 7 版迁移](../backend/migrations/000007_iam_users.up.sql)会检查业务表是否为空。健康入口为 `/live` 与 `/ready`，接口定义见 [OpenAPI](../backend/api/openapi.yaml)。
+3. 按[独立启动](infrastructure/apisix.md#独立启动)运行本机 Blog。仅检查 API 时可启动 HTTP 网关；浏览器联调跳过该网关，改用下一步的 HTTPS 模式。登录还需按[登录与会话](modules/authentication.md)准备 IAM 和 Redis。
+4. 在另一个终端准备前端依赖：
 
    ```powershell
    Set-Location frontend
    pnpm install
-   pnpm dev
    ```
 
-   前端挂载前读取 [public/config.json](../frontend/public/config.json)。默认 `serverUrl` 已指向网关，不改成 Blog 内部地址；跨域和部署见[运行手册](services/frontend/operations.md)。
-5. 打开首页、文章列表和有效详情，使用本地活动账号登录并确认返回作者页面。保存文章和图片会修改业务数据，应使用测试内容。空数据库没有可读文章不等于启动失败。
+   回到仓库根目录，按[本机同源 HTTPS](infrastructure/apisix.md#本机同源-https)启动前端和 APISIX。[public/config.json](../frontend/public/config.json) 保留默认 `serverUrl: "/"`。
+5. 从网关打开首页、文章列表和有效详情。空数据库没有可读文章不等于启动失败。配置 IAM 后检查登录、刷新恢复和退出，按[作者访问边界](services/frontend/operations.md#登录与作者访问边界)核对有权和无权用户。
 
 ## Agent 独立运行
 
@@ -39,7 +38,7 @@
 
 本机运行 Agent 时保持原 gRPC 对端，启用 Blog 的 Agent 集成并[核实可信代理](infrastructure/apisix.md#客户端地址)。也可按[联合部署](infrastructure/apisix.md#联合部署)运行 APISIX、Blog、Agent 及依赖；不要同时运行两个占用相同端口的网关。正常停机保留数据库卷。
 
-作者登录后进入 /author/ai，访客入口为 /ai/search；两者的凭证、内容范围和恢复规则见 [AI 使用说明](services/frontend/ai.md)。生成内容当前只提供预览和复制，不自动保存或回填编辑器。
+从首页切换到 AI 搜索，使用独立匿名凭证。作者工作台 `/author/ai` 要求正式会话及双权限，见 [AI 使用说明](services/frontend/ai.md)。
 
 ## 按改动范围验证
 

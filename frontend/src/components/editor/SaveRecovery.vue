@@ -11,6 +11,7 @@ const props = defineProps<{
   submitted: EditorDraft
   id: number | undefined
   conflict: boolean
+  canEdit: boolean
   busy: boolean
   tryBeginRead: () => boolean
   reloadOptions: () => Promise<void>
@@ -60,7 +61,7 @@ async function readBack() {
       return
     }
     remote.value = article
-    if (article && article.status !== 3) {
+    if (article && article.status !== 3 && props.canEdit) {
       try {
         await props.reloadOptions()
         optionsReady.value = true
@@ -94,9 +95,9 @@ async function readBack() {
     </button>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="remote">
-      <p v-if="!optionsReady && remote.status !== 3" role="status">以下是上次读回的内容，尚不可采用。</p>
+      <p v-if="canEdit && !optionsReady && remote.status !== 3" role="status">以下是上次读回的内容，尚不可采用。</p>
       <p class="break-words">服务端 #{{ remote.id }} · 版本 {{ remote.version }}：{{ remote.title }}（{{ remote.slug }}）</p>
-      <p v-if="remote.status === 2" class="text-error">已发布。再次保存后，修改将直接对读者可见。</p>
+      <p v-if="remote.status === 2" class="text-success">已发布。<span v-if="canEdit">再次保存后，修改将直接对读者可见。</span></p>
       <p v-else-if="remote.status === 3">已归档，不能再修改。请自行保留本地草稿。</p>
       <p v-else>草稿，尚未发布。</p>
       <p class="break-words">服务端摘要：{{ remote.digest }}。保存时会根据正文重新生成摘要。</p>
@@ -105,8 +106,9 @@ async function readBack() {
       <button v-if="id === undefined" type="button" class="min-h-11 justify-self-start text-accent" :disabled="busy" @click="emit('reconcile', null)">
         不是本次创建的文章，保留为新草稿
       </button>
-      <p v-if="remote.status !== 3">确认后保留本地内容，下一次保存将使用上述版本更新此文章。</p>
-      <button v-if="remote.status !== 3" class="min-h-11 justify-self-start text-accent" type="button" :disabled="busy || !optionsReady" @click="emit('reconcile', remote)">
+      <button v-if="!canEdit" class="min-h-11 justify-self-start text-accent" type="button" :disabled="busy" @click="emit('reconcile', remote)">已核对，确认文章已创建</button>
+      <p v-if="canEdit && remote.status !== 3">确认后保留本地内容，下一次保存将使用上述版本更新此文章。</p>
+      <button v-if="canEdit && remote.status !== 3" class="min-h-11 justify-self-start text-accent" type="button" :disabled="busy || !optionsReady" @click="emit('reconcile', remote)">
         已核对，保留草稿并采用此版本
       </button>
     </template>

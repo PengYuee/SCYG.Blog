@@ -149,6 +149,7 @@ type Config struct {
 	http          HTTP
 	docs          Docs
 	auth          Auth
+	iam           IAM
 	articleImages ArticleImages
 	agent         Agent
 	publicSearch  PublicSearch
@@ -173,7 +174,7 @@ func (config Config) Docs() Docs { return config.docs }
 // Telemetry returns immutable telemetry settings.
 func (config Config) Telemetry() Telemetry { return config.telemetry }
 
-// Auth returns immutable authentication settings.
+// Auth 返回匿名搜索凭证配置，不用于用户登录。
 func (config Config) Auth() Auth { return config.auth }
 
 // ArticleImages 返回不可变的文章图片存储与安全限制。

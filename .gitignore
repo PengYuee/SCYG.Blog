@@ -39,6 +39,16 @@ ScaffoldingReadMe.txt
 # dotenv environment variables file
 .env
 
+# IAM 与本机 HTTPS 凭据应留在仓库外，防止误放后随源码提交。
+.netrc
+_netrc
+blog-web.key
+blog-api.key
+blog-service.key
+blog.session
+blog.localhost.pem
+blog.localhost-key.pem
+
 # Others
 ~$*
 *~

@@ -1,4 +1,4 @@
-import { requestToken, rejectRequestSession, type RequestAuth } from "@/request/auth-policy"
+import { EXPECTED_USER_HEADER, requestIdentity, type RequestAuth } from "@/request/auth-policy"
 import { HttpRequestError, responseHttpError } from "@/request/http-error"
 export type SseFrame = { readonly data: string; readonly event: string; readonly cursor?: string }
 /** Incremental SSE parser; an incomplete final frame is intentionally discarded. */
@@ -40,13 +40,14 @@ export async function streamSse(serverUrl: string, path: string, auth: RequestAu
   const base = new URL(serverUrl)
   const url = new URL(path.startsWith("/") ? path.slice(1) : path, `${serverUrl.replace(/\/$/, "")}/`)
   if (url.origin !== base.origin || !/^\/api\/v1\/runs\/[A-Za-z0-9._~-]{1,128}\/events$/.test(path) || url.search || url.hash) throw new HttpRequestError("事件订阅地址无效", undefined, "INVALID_STREAM_URL", undefined)
-  const token = requestToken(auth)
+  const identity = requestIdentity(auth)
   const headers: Record<string, string> = { Accept: "text/event-stream" }
-  if (token !== undefined) headers["Authorization"] = `Bearer ${token}`
+  if (identity.expectedUserId !== undefined) headers[EXPECTED_USER_HEADER] = identity.expectedUserId
+  if (identity.bearer !== undefined) headers["Authorization"] = `Bearer ${identity.bearer}`
   if (cursor !== undefined && cursor !== "") headers["Last-Event-ID"] = cursor
-  const response = await fetcher(url.href, { headers, signal, credentials: "omit", redirect: "error" })
+  const response = await fetcher(url.href, { headers, signal, mode: "same-origin", credentials: identity.credentials, redirect: "error", cache: "no-store" })
   if (!response.ok) {
-    if (response.status === 401) rejectRequestSession(auth, token)
+    if (response.status === 401 || response.status === 403) identity.onUnauthorized?.(response.status)
     const body: unknown = await response.json().catch(() => undefined)
     throw responseHttpError(response.status, body, response.headers.get("Retry-After"))
   }

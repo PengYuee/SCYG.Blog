@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import HomeView from "@/views/public/HomeView.vue"
 import { apiServicesKey, createApiServices, type ApiServices } from "@/request/api-services"
 import { http } from "@/request/http"
+import { HttpRequestError } from "@/request/http-error"
 import { createArticleFeed, type ArticleFeedApi } from "@/stores/article-feed"
 import { createTaxonomy, type TaxonomyApi } from "@/stores/taxonomy"
 import type { ArticleDetail } from "@/types/article"
@@ -21,6 +22,7 @@ const scrollRestoration = { install: vi.fn(), arm: vi.fn(() => false), cancel: v
 /** 创建完整文章 fixture，保留真实领域统计字段。 */
 const article = (id: number, articleTypeId: number, visited = id): ArticleDetail => ({
   id,
+  author: { nickname: "博客用户", avatarUrl: "" },
   title: `文章 ${id}`,
   slug: `article-${id}`,
   digest: `第 ${id} 篇文章摘要`,
@@ -28,7 +30,7 @@ const article = (id: number, articleTypeId: number, visited = id): ArticleDetail
   articleTypeId,
   articleType: { id: articleTypeId, name: "前端", imageUrl: null },
   tagIds: [1],
-  status: 1,
+  status: 2,
   support: id,
   comment: id + 1,
   visited,
@@ -356,6 +358,38 @@ describe("T8 desktop homepage discovery", () => {
     expect(router.currentRoute.value.query).toEqual({ q: "Go", articleTypeId: "2", tagId: "1" })
     expect(wrapper.get('#category-filter-options [data-filter-id="2"]').attributes("aria-pressed")).toBe("true")
     expect(wrapper.get('#tag-filter-options [data-filter-id="1"]').attributes("aria-pressed")).toBe("true")
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it("公共任务返回 404 时撤下取消确认和重试，重新搜索只清理任务地址，不更换有效匿名身份", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+    const { wrapper, router, services } = await mountHome({ list: async () => page([]) }, { listArticleTypes: async () => categories, listTags: async () => tags })
+    const session = vi.spyOn(services.ai, "session").mockResolvedValue({ accessToken: "existing-identity", expiresAt: "2099-01-01T00:00:00Z", queryMaxChars: 2000, maxResults: 5 })
+    const identity = await ensureAnonymousSession(services.ai, true)
+    const pending = Promise.withResolvers<AgentRun>()
+    const get = vi.spyOn(services.ai, "get").mockReturnValue(pending.promise)
+    const cancel = vi.spyOn(services.ai, "cancel")
+    const create = vi.spyOn(services.ai, "create")
+    await router.push("/?mode=ai&runId=other-run")
+    await flushPromises()
+    await wrapper.get('[data-testid="hero-scroll-cue"]').trigger("click")
+    await wrapper.get('[data-testid="cancel-public-search"]').trigger("click")
+    await flushPromises()
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    pending.reject(new HttpRequestError("不存在", 404, "NOT_FOUND", null))
+    await flushPromises()
+    expect(get).toHaveBeenCalledExactlyOnceWith("other-run", "anonymous", expect.any(AbortSignal))
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    const result = wrapper.get('[aria-label="AI 搜索结果"]')
+    expect(result.get('[role="status"]').text()).toContain("该搜索任务不可访问")
+    expect(result.findAll("button").map(button => button.text())).toEqual(["开始新的搜索"])
+    await result.get("button").trigger("click")
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ mode: "ai" })
+    expect(wrapper.get("#content-search-input").attributes("disabled")).toBeUndefined()
+    expect(await ensureAnonymousSession(services.ai, false)).toEqual(identity)
+    expect(session).toHaveBeenCalledOnce()
+    expect(cancel).not.toHaveBeenCalled()
     expect(create).not.toHaveBeenCalled()
   })
 

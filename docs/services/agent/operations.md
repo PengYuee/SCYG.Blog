@@ -4,7 +4,7 @@
 
 ## 适用范围
 
-本手册面向 Agent 单进程、PostgreSQL 真相库/checkpoint，以及 Redis 流和公共额度/执行租约。Blog 承接作者 JWT、独立匿名凭证、业务 HTTP 与透明 SSE，Agent 仅提供内部 gRPC 和 health HTTP；组件职责见 [架构](architecture.md)，公共控制配置与故障边界见 [public-search](public-search.md)。
+本手册面向 Agent 单进程、PostgreSQL 真相库/checkpoint，以及 Redis 流和公共额度/执行租约。Blog 承接本站会话、独立匿名凭证、业务 HTTP 与透明 SSE，Agent 仅提供内部 gRPC 和 health HTTP；组件职责见 [架构](architecture.md)，公共控制配置与故障边界见 [public-search](public-search.md)。
 
 ## 运行前检查
 
@@ -18,13 +18,13 @@
 
 ## 认证与内部网络边界
 
-Blog 管理作者登录 JWT 和独立用途的匿名搜索凭证。Agent 不承接浏览器凭证，也不消费 Run JWT 或 service JWT；内部 AgentControl/BlogContent 明确携带可信主体和内容范围，逐次校验 owner/范围或现有 Blog 授权，不得暴露到公网。
+Blog 通过 [IAM 与本站会话](../../modules/authentication.md)验证作者，匿名搜索独立认证。Agent 不接收浏览器凭证。内部 AgentControl/BlogContent 携带可信主体和内容范围，逐次校验归属和范围；仅允许受信服务加入内部网络，不得向公网发布内部端口。
 
 本地 [Agent Compose](../../../agent/compose.yaml) 只映射 PostgreSQL 与 health HTTP 的 loopback 端口，不映射 Agent gRPC；根 [Compose](../../../compose.yaml) 提供 Blog↔Agent 集成，Blog 指向 `agent:9090`，Agent 指向 `blog:9091`，两个 gRPC 端口均不映射宿主。运行 JWT 的旧公钥挂载及环境变量已不属于当前配置。
 
 根集成拓扑使用根 `.env.example`，独立 Agent 拓扑使用 `agent/.env.example`，两者的数据库主机名与 Blog 配置不同，不互换模板。仅在根 `.env` 不存在时运行 `Copy-Item .env.example .env`，填写必填值后按[网关联合部署](../../infrastructure/apisix.md#联合部署)启动。本机 Provider 的容器 URL 使用 `host.docker.internal`；模型名称须来自该 Provider 的实际支持列表。
 
-联合部署的业务冒烟从 `apisix:9080` 的宿主映射发现入口。Blog 的 `/ready` 必须在该入口返回 `404`；容器内健康检查仍直连各自服务。网关不转发 Agent HTTP，也不参与内部 gRPC。
+默认 HTTP 映射仅供检查接口。[联合验收](#完整门禁与运行证据)只使用本次项目的 HTTPS 网关，`/ready` 和 `/internal/iam/permissions` 均须返回 `404`。容器内健康检查仍直连各自服务。权限同步另需 IAM 已登记且信任的内网 HTTPS 地址，在 Blog 启动后拉取。
 
 根拓扑先以一次性 `blog-setup` 和 `agent-setup` 完成各自数据库初始化，两个任务成功后才启动对应常驻服务。Blog 初始化复用镜像内 `/migrate -config= up`；重复启动应用尚未完成的迁移，不清除已有业务数据。Blog 常驻进程仍只检查迁移版本，不自动修改 schema。
 
@@ -73,6 +73,21 @@ LangGraph 或 checkpoint 依赖升级是兼容性变更，不是常规重启。�
 
 ## 完整门禁与运行证据
 
-从仓库根运行 `task qa:agent`，检查范围与前置条件见[开发指南](development.md#本地拓扑)。该入口执行当前 Blog↔Agent gRPC/Recipe 路径的完整门禁，静态 QA 不能替代真实 Redis、PostgreSQL、Provider 与 SSE 的动态验收。
+从仓库根执行 `task qa:agent:preview` 只显示影响。完整门禁会安装依赖、构建镜像、创建临时数据库、发起真实登录和付费模型请求，并在收尾时移除本次随机项目及其卷。不要指向已有数据库、共享卷或生产服务。
+
+1. 按[开发指南](development.md#本地拓扑)和根 [`.env.example`](../../../.env.example) 配置独立的 Blog、Agent、Provider。核实两套数据库地址分别指向 `blog-db` 和 `postgres`，宿主端口与专网不冲突。构建凭据、三套私钥、会话密钥和 IAM CA 见[后端运行说明](../backend/README.md#本地运行)。
+2. 准备 Docker Desktop、Compose 2.24.4 以上、Node.js、已安装前端锁定依赖的工作树和 Microsoft Edge。`BLOG_TLS_DIR` 指向仓库外的 [Blog 证书目录](../../infrastructure/apisix.md#本机同源-https)。确保 Edge 信任 Blog 与 IAM 证书，`blog.localhost` 可解析到回环地址，8443 未被占用。验收不启动 Vite。
+3. 外部 IAM 必须能从浏览器和 Blog 容器访问，登记 `https://blog.localhost:8443/api/v1/auth/callback` 和退出返回地址 `https://blog.localhost:8443/`。为专用账号授予 `article.read` 与 `ai.use`。不要把密码或 Cookie 写入 `.env`。
+4. 获准后在 PowerShell 运行以下命令，在新 Edge 窗口中于三分钟内完成登录。不要复制会话或回调地址。
+
+```powershell
+$env:SCYG_QA_CONFIRM = 'isolated'
+try { task qa:agent } finally { Remove-Item Env:SCYG_QA_CONFIRM }
+```
+
+[冒烟脚本](../../../agent/scripts/integration_smoke.py)先验证无会话拒绝，再通过 `me` 确认身份和权限。完整运行创建两条真实模型任务，不写文章：
+
+- 对话验证结果落库和幂等。复用创建键取消或回应只验证重放，不代表实际取消。普通对话可能只有成功终帧，带该游标重订不应再次收到它。
+- 写作先等待补充要求。收到交互帧后断开，提交要求，再带游标重订。此时任务须仍在排队或运行。收到草稿确认请求后确认，核对两次交互回应、成功终态、完整回放和游标后缀一致。若重订时已完成生成，不能证明在途重订，不自动重复付费请求。
 
 每次验证保留实际命令、对应代码状态、退出码和 receipt，未执行或环境阻塞时明确记录，不宣称 E2E 已通过。

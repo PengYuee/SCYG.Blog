@@ -2,6 +2,7 @@ import { onBeforeUnmount, shallowRef } from "vue"
 import { HttpRequestError } from "@/request/http-error"
 import type { AuthorRuntime } from "@/services/author-runtime"
 import type { AuthorArticleType, AuthorTag } from "@/services/author-contracts"
+import type { TaxonomyOption } from "@/request/generated"
 
 type Entry = AuthorTag | AuthorArticleType
 export type DictionaryKind = "articleType" | "tag"
@@ -25,7 +26,14 @@ function isCategory(item: Entry): item is AuthorArticleType {
   return "menu" in item
 }
 
-export function useAuthorDictionary(api: AuthorRuntime["taxonomy"]) {
+export type EditorOptions = {
+  readonly articleTypes: readonly TaxonomyOption[]
+  readonly tags: readonly TaxonomyOption[]
+}
+
+export function useAuthorDictionary(runtime: AuthorRuntime) {
+  const api = runtime.taxonomy
+  const options = shallowRef<EditorOptions>()
   const articleTypes = shallowRef<readonly AuthorArticleType[]>([])
   const tags = shallowRef<readonly AuthorTag[]>([])
   let loading: AbortController | undefined
@@ -42,6 +50,15 @@ export function useAuthorDictionary(api: AuthorRuntime["taxonomy"]) {
     const current = new AbortController()
     loading = current
     try {
+      if (!runtime.access.taxonomy) {
+        const [categories, labels] = await Promise.all([
+          runtime.editorOptions.articleTypes(current.signal),
+          runtime.editorOptions.tags(current.signal),
+        ])
+        current.signal.throwIfAborted()
+        options.value = { articleTypes: categories, tags: labels }
+        return
+      }
       const [categories, labels] = await Promise.all([
         api.listArticleTypes(undefined, current.signal),
         api.listTags(undefined, current.signal),
@@ -49,6 +66,7 @@ export function useAuthorDictionary(api: AuthorRuntime["taxonomy"]) {
       current.signal.throwIfAborted()
       articleTypes.value = ordered(articleTypes.value, categories)
       tags.value = ordered(tags.value, labels)
+      options.value = undefined
     } finally {
       current.abort()
       if (loading === current) loading = undefined
@@ -58,6 +76,15 @@ export function useAuthorDictionary(api: AuthorRuntime["taxonomy"]) {
   async function refresh(kind: DictionaryKind) {
     if (kind === "articleType") articleTypes.value = ordered(articleTypes.value, await api.listArticleTypes(undefined, signal))
     else tags.value = ordered(tags.value, await api.listTags(undefined, signal))
+  }
+
+  async function refreshOptions(kind: DictionaryKind) {
+    const key = kind === "articleType" ? "articleTypes" : "tags"
+    const rows = await runtime.editorOptions[key](signal)
+    signal.throwIfAborted()
+    const previous = options.value ?? { articleTypes: articleTypes.value, tags: tags.value }
+    options.value = { ...previous, [key]: rows }
+    return rows
   }
 
   function merge(item: Entry) {
@@ -87,5 +114,5 @@ export function useAuthorDictionary(api: AuthorRuntime["taxonomy"]) {
       return undefined
     }
   }
-  return { articleTypes, tags, load, refresh, merge, remove, resolve }
+  return { articleTypes, tags, options, load, refresh, refreshOptions, merge, remove, resolve }
 }

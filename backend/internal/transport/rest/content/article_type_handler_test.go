@@ -16,7 +16,7 @@ func Test_ContentREST_ArticleType_create_preserves_image_and_meun(t *testing.T) 
 	image := "hero.png"
 	service := &testService{allowWrites: true, articleType: validArticleTypeResult(image, 7)}
 	router := routerForService(t, service)
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/manage/article-types", strings.NewReader(`{"name":"News","image":"hero.png","menu":7}`))
+	request := contentRequest(http.MethodPost, "/api/v1/manage/article-types", strings.NewReader(`{"name":"News","image":"hero.png","menu":7}`))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 
@@ -73,7 +73,7 @@ func Test_ContentREST_ArticleType_patch_preserves_optional_fields(t *testing.T) 
 			// Given
 			service := &testService{allowWrites: true, articleType: validArticleTypeResult("", 0)}
 			router := routerForService(t, service)
-			request := httptest.NewRequest(http.MethodPatch, "/api/v1/manage/article-types/1", strings.NewReader(testCase.body))
+			request := contentRequest(http.MethodPatch, "/api/v1/manage/article-types/1", strings.NewReader(testCase.body))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("If-Match", `"1"`)
 			response := httptest.NewRecorder()
@@ -92,7 +92,7 @@ func Test_ContentREST_ArticleType_empty_patch_returns_400(t *testing.T) {
 	// Given
 	service := &testService{allowWrites: true}
 	router := routerForService(t, service)
-	request := httptest.NewRequest(http.MethodPatch, "/api/v1/manage/article-types/1", strings.NewReader(`{}`))
+	request := contentRequest(http.MethodPatch, "/api/v1/manage/article-types/1", strings.NewReader(`{}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("If-Match", `"1"`)
 	response := httptest.NewRecorder()

@@ -27,6 +27,7 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - "frontend/src/generated/permissions.ts"
       - "contracts/**"
       - "compose.yaml"
       - ".dockerignore"
@@ -36,6 +37,7 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      - "frontend/src/generated/permissions.ts"
       - "contracts/**"
       - "compose.yaml"
       - ".dockerignore"
@@ -58,9 +60,11 @@ defaults:
 env:
   GO_VERSION: "1.26.12"
   TASK_VERSION: "3.49.1"
+  GOPRIVATE: github.com/PengYuee/SCYG.IAM
 
 jobs:
   static-quality:
+    environment: blog-sdk-read
     name: Generation, format, lint, race and vulnerability gates
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -75,7 +79,18 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: backend/go.sum
+          cache: false
+      - &download-sdk
+        name: Download private dependencies without retaining credentials
+        env:
+          SDK_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.IAM_SDK_READ_TOKEN || '' }}
+        run: |
+          : "${SDK_TOKEN:?Trusted SDK access required; see backend delivery guide}"
+          umask 077
+          trap 'rm -f "$HOME/.netrc"' EXIT
+          printf 'machine github.com login x-access-token password %s\n' "$SDK_TOKEN" > "$HOME/.netrc"
+          unset SDK_TOKEN
+          go mod download
       # go-task/setup-task v2.1.0，来源：官方 release。
       - uses: go-task/setup-task@01a4adf9db2d14c1de7a560f09170b6e0df736aa
         with:
@@ -112,6 +127,7 @@ jobs:
         run: task qa:plan PLAN_PATH="$PLAN_PATH" EVIDENCE_ROOT="$EVIDENCE_ROOT"
 
   database-quality:
+    environment: blog-sdk-read
     name: Migration roundtrip, integration and E2E gates
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -149,7 +165,8 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: backend/go.sum
+          cache: false
+      - *download-sdk
       - uses: go-task/setup-task@01a4adf9db2d14c1de7a560f09170b6e0df736aa # v2.1.0
         with:
           version: ${{ env.TASK_VERSION }}
@@ -170,6 +187,7 @@ jobs:
         run: task qa:database QA_CONFIG="$QA_CONFIG"
 
   image-quality:
+    environment: blog-sdk-read
     name: Container smoke, SBOM and image vulnerability gates
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -177,6 +195,10 @@ jobs:
       SCYG_POSTGRES_PASSWORD: ci-compose-only-password
       SCYG_DATABASE_DSN: postgres://scyg_blog:ci-compose-only-password@postgres:5432/scyg_blog?sslmode=disable
       SCYG_AUTH_JWT_SECRET: ci-compose-only-jwt-secret-01234567890123456789
+      SCYG_IAM_ISSUER: https://iam.ci.invalid/
+      SCYG_IAM_ORIGIN: https://blog.ci.invalid
+      SCYG_PUBLIC_SEARCH_REDIS_URL: redis://redis:6379/0
+      COMPOSE_FILE: compose.yaml:compose.ci.yaml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -187,7 +209,23 @@ jobs:
         with:
           version: ${{ env.TASK_VERSION }}
       - name: Run shared image and Compose smoke gates
-        run: task qa:container
+        env:
+          SDK_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.IAM_SDK_READ_TOKEN || '' }}
+        run: |
+          : "${SDK_TOKEN:?Trusted SDK access required; see backend delivery guide}"
+          umask 077
+          export SCYG_GO_NETRC="$RUNNER_TEMP/blog.netrc"
+          export SCYG_IAM_KEYS_DIR="$RUNNER_TEMP/blog-keys"
+          trap 'rm -f "$SCYG_GO_NETRC"; sudo rm -rf -- "$SCYG_IAM_KEYS_DIR"' EXIT
+          printf 'machine github.com login x-access-token password %s\n' "$SDK_TOKEN" > "$SCYG_GO_NETRC"
+          unset SDK_TOKEN
+          mkdir "$SCYG_IAM_KEYS_DIR"
+          for client in blog-web blog-api blog-service; do
+            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$SCYG_IAM_KEYS_DIR/$client.key"
+          done
+          openssl rand -out "$SCYG_IAM_KEYS_DIR/blog.session" 32
+          sudo chown -R 65532:65532 "$SCYG_IAM_KEYS_DIR"
+          task qa:container
       # anchore/sbom-action v0.24.0，精确 SHA 来自官方 release。
       - name: Generate SPDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610

@@ -1,0 +1,11 @@
+# 最后叠加在根 Compose 和 APISIX HTTPS 覆盖层上。所有相对路径从仓库根解析。
+services:
+  apisix:
+    volumes:
+      - ./infrastructure/apisix/conf/qa.conf:/usr/local/apisix/conf/blog-local/https.conf:ro
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: "${SCYG_QA_SUBNET:-172.30.80.16/28}"

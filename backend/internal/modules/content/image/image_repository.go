@@ -48,10 +48,10 @@ func (repo *Repository) Create(ctx context.Context, value *ArticleImage) error {
 	return translateDatabase(repo.db.WithContext(ctx).Select("id", "owner_id", "storage_key", "media_type", "byte_size", "width", "height", "sha256", "status", "created_at", "committed_at", "orphaned_at", "expires_at").Create(&row).Error)
 }
 
-// UpdateLifecycle persists only mutable image lifecycle fields.
-func (repo *Repository) UpdateLifecycle(ctx context.Context, value *ArticleImage) error {
+// UpdateLifecycle applies a transition from the status read under the image lock.
+func (repo *Repository) UpdateLifecycle(ctx context.Context, value *ArticleImage, previous ArticleImageStatus) error {
 	row := imageToModel(value)
-	result := repo.db.WithContext(ctx).Model(&imageModel{}).Where("id = ? AND cleanup_claim_token IS NULL", row.ID).Updates(map[string]any{
+	result := repo.db.WithContext(ctx).Model(&imageModel{}).Where("id = ? AND status = ? AND cleanup_claim_token IS NULL", row.ID, string(previous)).Updates(map[string]any{
 		"status":       row.Status,
 		"committed_at": row.CommittedAt,
 		"orphaned_at":  row.OrphanedAt,
@@ -66,9 +66,23 @@ func (repo *Repository) UpdateLifecycle(ctx context.Context, value *ArticleImage
 	return nil
 }
 
-// DeleteMetadata removes still-pending metadata after an upload compensation.
+// DeleteMetadata compensates a failed upload; an already removed row needs no work.
 func (repo *Repository) DeleteMetadata(ctx context.Context, id ArticleImageID) error {
-	return translateDatabase(repo.db.WithContext(ctx).Where("id = ? AND status = ? AND cleanup_claim_token IS NULL", id.String(), string(ArticleImageStatusPending)).Delete(&imageModel{}).Error)
+	result := repo.db.WithContext(ctx).Where("id = ? AND status = ? AND cleanup_claim_token IS NULL", id.String(), string(ArticleImageStatusPending)).Delete(&imageModel{})
+	if result.Error != nil {
+		return translateDatabase(result.Error)
+	}
+	if result.RowsAffected == 0 {
+		// A changed or claimed row is not a successful compensation.
+		var remaining int64
+		if err := repo.db.WithContext(ctx).Model(&imageModel{}).Where("id = ?", id.String()).Count(&remaining).Error; err != nil {
+			return translateDatabase(err)
+		}
+		if remaining != 0 {
+			return conflict()
+		}
+	}
+	return nil
 }
 
 // Find loads an image by identifier.
@@ -127,7 +141,7 @@ func (repo *Repository) FindForUpdate(ctx context.Context, ids []ArticleImageID)
 	return mapRows(rows)
 }
 
-// FindForUpdateByStorageKeys locks and loads unclaimed images by storage key.
+// FindForUpdateByStorageKeys locks all changed images in the same ID order as FindForUpdate.
 func (repo *Repository) FindForUpdateByStorageKeys(ctx context.Context, keys []StorageKey) ([]*ArticleImage, error) {
 	if len(keys) == 0 {
 		return []*ArticleImage{}, nil
@@ -136,9 +150,8 @@ func (repo *Repository) FindForUpdateByStorageKeys(ctx context.Context, keys []S
 	for i, key := range keys {
 		raw[i] = key.String()
 	}
-	sort.Strings(raw)
 	var rows []imageModel
-	if err := repo.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("storage_key IN ? AND cleanup_claim_token IS NULL", raw).Order("storage_key ASC").Find(&rows).Error; err != nil {
+	if err := repo.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("storage_key IN ? AND cleanup_claim_token IS NULL", raw).Order("id ASC").Find(&rows).Error; err != nil {
 		return nil, translateDatabase(err)
 	}
 	return mapRows(rows)

@@ -107,6 +107,7 @@ tasks:
     cmds:
       - task: api:generate
       - task: proto:generate
+      - go generate ./internal/permissions
 
   build:
     desc: Build the API binary
@@ -182,9 +183,10 @@ tasks:
   generate:freshness:
     desc: Regenerate committed artifacts and reject Git drift
     cmds:
+      - git ls-files --error-unmatch -- internal/permissions/permissions.gen.go ../frontend/src/generated/permissions.ts
       - task: generate
       - task: api:docs:sync
-      - git diff --exit-code -- .
+      - git diff --exit-code -- . ../frontend/src/generated/permissions.ts
 
   migrate:up:
     desc: 使用显式配置应用全部内嵌迁移
@@ -214,7 +216,10 @@ tasks:
   container:build:
     desc: Build the pinned API image
     cmds:
-      - docker build --pull=false --tag {{.IMAGE}} -f Dockerfile ..
+      - >-
+          docker build --pull=false --tag {{.IMAGE}}
+          --secret "id=go_netrc,src=${SCYG_GO_NETRC:?Set SCYG_GO_NETRC to a dedicated read-only .netrc outside the repository}"
+          -f Dockerfile ..
 
   compose:smoke:
     desc: Wait for PostgreSQL health, successful migration and API healthchecks

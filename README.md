@@ -7,7 +7,7 @@ SCYG Blog 是包含浏览器应用、APISIX 网关、博客 API 和独立 Agent 
 ## 当前能力
 
 - 博客：公共文章列表、详情、分类与标签发现。
-- 作者：真实登录、浏览器会话、文章编辑、分类标签管理和图片操作。
+- 作者：开发版通过 [IAM 登录](docs/modules/authentication.md)，按权限开放文章编辑、分类标签管理和图片操作。
 - AI：作者工作台提供站内搜索、写作草稿、润色与独立问答，访客可使用公共 AI 搜索；浏览器通过 Blog HTTP/SSE 调用 Agent，支持补充要求、选择参考与草稿确认。使用边界见 [AI 工作台与公共搜索](docs/services/frontend/ai.md)。
 - 使用范围：前端面向桌面 Microsoft Edge，布局下限 1024px；管理后台暂未开放。
 
@@ -15,7 +15,7 @@ SCYG Blog 是包含浏览器应用、APISIX 网关、博客 API 和独立 Agent 
 
 按[项目开发指南](docs/development.md)准备 Blog PostgreSQL，启动 Blog、[APISIX 网关](docs/infrastructure/apisix.md)和前端。博客主路径不要求先运行 Agent；使用 AI 时还需启用 Blog 的 Agent 集成，并准备 Agent PostgreSQL、Redis 和可用 Provider，初始化与启动见 [Agent 入口](docs/services/agent/README.md)。
 
-启动后先验证公共阅读，再使用本地活动账号登录作者页面；保存测试内容会修改数据库。配置检查与实际业务验收不能互相替代。
+启动后先验证公共阅读。联调作者功能时，按[接入说明](docs/iam-integration.md)配置 IAM 和 Redis，通过[同源 HTTPS 入口](docs/infrastructure/apisix.md#本机同源-https)使用已授权的验收账号登录。Blog 不初始化本地密码账号；保存测试内容会修改数据库。
 
 ## 仓库与文档
 

@@ -12,6 +12,8 @@ import (
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/internal/articlevisibility"
 )
 
+const projectionColumns = "a.id, a.author_id, a.article_type_id, a.title, a.slug, a.digest, a.content, a.status, a.support, a.comment, a.visited, a.version, a.created_at, a.updated_at"
+
 // Query reads article projections without exposing persistence records.
 type Query struct{ db *gorm.DB }
 
@@ -41,7 +43,7 @@ func (query *Query) get(ctx context.Context, input Get, publishedOnly bool) (Res
 	var row projectionRow
 	// The correlated aggregate shares the article statement's MVCC snapshot and
 	// returns the content only once, regardless of how many tags are attached.
-	statement := query.db.WithContext(ctx).Table("articles AS a").Select("a.*, COALESCE((SELECT json_agg(at.tag_id ORDER BY at.tag_id) FROM article_tags AS at WHERE at.article_id = a.id), '[]'::json)::text AS tag_ids_json").Where("a.id = ?", id.Int64())
+	statement := query.db.WithContext(ctx).Table("articles AS a").Select(projectionColumns+", COALESCE((SELECT json_agg(at.tag_id ORDER BY at.tag_id) FROM article_tags AS at WHERE at.article_id = a.id), '[]'::json)::text AS tag_ids_json").Where("a.id = ?", id.Int64())
 	if publishedOnly {
 		statement = statement.Where(articlevisibility.PublicPredicate, articlevisibility.PublishedStatus)
 	} else {
@@ -106,8 +108,7 @@ func (query *Query) ListManage(ctx context.Context, input List) (Page, error) {
 		return Page{}, validation(err)
 	}
 	var rows []projectionRow
-	columns := "a.id, a.article_type_id, a.title, a.slug, a.digest, a.content, a.status, a.support, a.comment, a.visited, a.version, a.created_at, a.updated_at"
-	if err = q.Select(columns).Order(order).Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
+	if err = q.Select(projectionColumns).Order(order).Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
 		return Page{}, translate(err)
 	}
 	ids := make([]int64, len(rows))
@@ -164,8 +165,7 @@ func (query *Query) List(ctx context.Context, input List) (Page, error) {
 		return Page{}, validation(err)
 	}
 	var rows []projectionRow
-	columns := "a.id, a.article_type_id, a.title, a.slug, a.digest, a.content, a.status, a.support, a.comment, a.visited, a.version, a.created_at, a.updated_at"
-	if err = q.Select(columns).Order(order).Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
+	if err = q.Select(projectionColumns).Order(order).Limit(size).Offset((page - 1) * size).Scan(&rows).Error; err != nil {
 		return Page{}, translate(err)
 	}
 	ids := make([]int64, len(rows))

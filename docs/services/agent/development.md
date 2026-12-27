@@ -83,13 +83,13 @@ docker compose down --remove-orphans
 
 启动拓扑需要 Docker、Compose、数据库和 Provider 配置，不需要 Agent JWT 公钥。配置展开或静态检查不等于动态验收通过，应按实际命令结果分别记录。
 
-从仓库根目录执行完整门禁：
+从仓库根目录先预览完整门禁的影响：
 
 ```powershell
-task qa:agent
+task qa:agent:preview
 ```
 
-完整门禁先检查前置条件并执行静态检查，再用根 Compose 创建独立 QA 项目。[业务冒烟](../../../agent/scripts/integration_smoke.py) 通过 `docker compose port apisix 9080` 获取宿主入口，经网关登录并创建作者任务，验证模型结果、幂等重放和 SSE 回放。它不依赖 Blog 的宿主端口，也不能替代[实时推送验证](../../infrastructure/apisix.md#检查与排障)。
+按[完整门禁与运行证据](operations.md#完整门禁与运行证据)准备 IAM、Edge 和 HTTPS，再执行完整门禁。静态检查通过后，脚本使用根 Compose 创建独立 QA 项目。业务冒烟不等于[前端实时推送验证](../../infrastructure/apisix.md#检查与排障)。
 
 QA 项目结束时会清理自己的临时资源和卷。与已有根部署并行运行时，除项目名外还要避开已占用的宿主端口和代理网段。静态门禁与完整门禁的运行结果应分别记录。
 

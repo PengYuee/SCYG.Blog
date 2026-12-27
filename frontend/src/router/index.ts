@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from "vue-router"
+import { authNavigationGuard } from "@/router/guards"
 import { adminRoutes } from "@/router/modules/admin"
 import { authorRoutes } from "@/router/modules/author"
 import { publicRoutes } from "@/router/modules/public"
@@ -12,6 +13,8 @@ export const router = createRouter({
   /** 返回历史位置优先，初始刷新交给一次性服务，随后保留锚点与普通 SPA 回顶。 */
   scrollBehavior: createBlogScrollBehavior(scrollRestoration),
 })
+
+router.beforeEach(authNavigationGuard)
 
 /** 每次成功导航后以路由元数据同步唯一文档标题。 */
 router.afterEach((to, _from, failure) => {

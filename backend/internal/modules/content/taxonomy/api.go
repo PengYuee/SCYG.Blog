@@ -8,6 +8,8 @@ import (
 )
 
 const (
+	// ActionSelectTaxonomy 仅供文章创建和编辑选择现有字典项。
+	ActionSelectTaxonomy content.Action = "content.taxonomy.select"
 	// ActionManageArticleType authorizes article type mutations.
 	ActionManageArticleType content.Action = "content.article_type.manage"
 	// ActionManageTag authorizes tag mutations.

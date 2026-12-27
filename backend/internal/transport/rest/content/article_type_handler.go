@@ -49,7 +49,7 @@ func (handler *Handler) ListManageArticleTypes(ctx context.Context, request gene
 	if request.Params.Q != nil {
 		query.Name = *request.Params.Q
 	}
-	result, err := handler.taxonomy.ListArticleTypes(requestContext(ctx), query)
+	result, err := handler.taxonomy.ListManageArticleTypes(requestContext(ctx), query)
 	if err != nil {
 		return nil, err
 	}

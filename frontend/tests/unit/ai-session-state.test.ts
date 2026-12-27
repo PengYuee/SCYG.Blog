@@ -16,16 +16,46 @@ describe("AI session storage boundaries", () => {
       removeItem: () => { throw new Error("blocked") },
     })
     const state = await import("@/services/ai-session-state")
-    const subject = state.authorTabSubject("token-a")
-    expect(state.authorTabSubject("token-a")).toBe(subject)
-    expect(state.authorTabSubject("token-b")).not.toBe(subject)
-    const current = state.authorTabSubject("token-a")
+    const subject = "a".repeat(32)
+    state.setAuthorAiUser(subject)
+    expect(state.authorTabSubject()).toBe(subject)
+    state.setAuthorAiUser(subject)
+    expect(state.authorTabSubject()).toBe(subject)
+    state.setAuthorAiUser("b".repeat(32))
+    expect(state.authorTabSubject()).toBe("b".repeat(32))
+    state.setAuthorAiUser(subject)
     const controller = new AbortController()
     const unsubscribe = state.onAuthorSessionChange(() => controller.abort())
     expect(() => state.clearAuthorAiState()).not.toThrow()
     expect(controller.signal.aborted).toBe(true)
-    expect(state.authorTabSubject("token-a")).not.toBe(current)
+    expect(() => state.authorTabSubject()).toThrow("未确认作者身份")
     unsubscribe()
+  })
+
+  it("同一用户恢复时保留作者任务，换号时停止订阅且只移除作者分区", async () => {
+    const data = new Map<string, string>()
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+      get length() { return data.size },
+      key: (index: number) => [...data.keys()][index] ?? null,
+      removeItem: (key: string) => data.delete(key),
+    })
+    const initial = await import("@/services/ai-session-state")
+    initial.setAuthorAiUser("a".repeat(32))
+    initial.saveTabState("scyg.ai.author.run", { cursor: "author" })
+    initial.saveTabState("scyg.ai.anonymous.session", credential)
+    vi.resetModules()
+    const state = await import("@/services/ai-session-state")
+    state.setAuthorAiUser("a".repeat(32))
+    expect(state.readTabState("scyg.ai.author.run", null)).toEqual({ cursor: "author" })
+    const stop = vi.fn()
+    const unsubscribe = state.onAuthorSessionChange(stop)
+    state.setAuthorAiUser("b".repeat(32))
+    unsubscribe()
+    expect(stop).toHaveBeenCalledOnce()
+    expect(state.readTabState("scyg.ai.author.run", null)).toBeNull()
+    expect(state.readTabState("scyg.ai.anonymous.session", null)).toEqual(credential)
   })
 
   it("unreadable anonymous storage notifies listeners without throwing", async () => {

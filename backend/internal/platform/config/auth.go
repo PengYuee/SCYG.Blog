@@ -1,21 +1,18 @@
 package config
 
-import "time"
-
 const developmentJWTSecret = "development-only-jwt-secret-change-me-32-bytes"
 
-// Auth is immutable authentication configuration.
+// Auth 仅配置公共搜索的匿名凭证。
 type Auth struct {
-	jwtSecret      string
-	issuer         string
-	accessTokenTTL time.Duration
+	jwtSecret string
+	issuer    string
 }
 
-// JWTSecret returns the configured signing key for the authentication adapter.
+// JWTSecret 返回匿名搜索凭证的签名密钥。
 func (auth Auth) JWTSecret() string { return auth.jwtSecret }
 
-// Issuer returns the expected JWT issuer.
+// Issuer 返回匿名搜索凭证的签发方。
 func (auth Auth) Issuer() string { return auth.issuer }
 
-// AccessTokenTTL returns the access-token lifetime.
-func (auth Auth) AccessTokenTTL() time.Duration { return auth.accessTokenTTL }
+// String 避免日志格式化时泄露签名密钥。
+func (Auth) String() string { return "auth=[REDACTED]" }

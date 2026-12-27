@@ -1,7 +1,7 @@
 import type { PublicSearchSession } from "@/request/generated"
 import { zPublicSearchSession } from "@/request/generated/zod.gen"
 import type { AiApi } from "@/request/api/ai"
-import { configureRequestAuth } from "@/request/auth-policy"
+import { configureAnonymousAuth } from "@/request/auth-policy"
 import { HttpRequestError } from "@/request/http-error"
 const STORAGE_KEY = "scyg.ai.anonymous.session"
 let current: PublicSearchSession | undefined
@@ -26,7 +26,7 @@ function token(): string | undefined {
   return current?.accessToken
 }
 export function restoreAnonymousSession(): PublicSearchSession | undefined {
-  configureRequestAuth("anonymous", token, invalidateAnonymousSession)
+  configureAnonymousAuth(token, invalidateAnonymousSession)
   if (current !== undefined) { token(); return current }
   try {
     const raw = storageValid ? sessionStorage.getItem(STORAGE_KEY) : null

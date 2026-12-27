@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content"
 )
 
 type markdownContentClock struct{}
@@ -34,6 +36,10 @@ func TestArticleMarkdownWhitespaceSurvivesCreationAndRevision(t *testing.T) {
 				t.Fatalf("parse multiline article: %v", err)
 			}
 			draft.ID, err = NewArticleID(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			draft.AuthorID, err = content.NewAuthorID("abcdef0123456789abcdef0123456789")
 			if err != nil {
 				t.Fatal(err)
 			}

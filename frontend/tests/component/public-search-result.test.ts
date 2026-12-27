@@ -22,6 +22,7 @@ function lifecycle(runId: string): AiRunController {
   return { state, connect: vi.fn(async () => undefined), refresh: vi.fn(async () => undefined), stop: vi.fn(), mutate: vi.fn(async () => undefined), retryPending: vi.fn(async () => undefined), persist: vi.fn() }
 }
 const article = (id: number): ArticleSummary => ({
+  author: { nickname: "博客用户", avatarUrl: "" },
   id, title: `公开文章 ${id}`, slug: `article-${id}`, digest: `摘要 ${id}`, markdown: "正文",
   articleTypeId: 1, articleType: { id: 1, name: "后端", imageUrl: null }, tagIds: [], status: 2,
   support: 0, comment: 0, visited: id, version: 1, createdAt: "2026-10-10T00:00:00Z", updatedAt: null,

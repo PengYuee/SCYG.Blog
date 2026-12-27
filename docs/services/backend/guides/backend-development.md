@@ -2,6 +2,8 @@
 
 本文规定 `backend/` 的代码边界、接口变更流程、数据库约定和验证门禁。
 
+**目录**：[权威来源](#1-先确认权威来源) · [代码边界](#2-当前代码边界) · [路由归属](#3-路由归属) · [REST/OpenAPI](#4-修改-restopenapi-的标准流程) · [数据库](#5-gorm-和数据库约定) · [QA 配置](#6-配置和-qa-数据库) · [测试门禁](#7-测试门禁选择) · [交付检查](#8-交付前检查) · [文档](#9-文档)
+
 ## 1. 先确认权威来源
 
 同一事实只在一个位置维护：
@@ -200,7 +202,9 @@ task qa:database QA_CONFIG=./config.qa.yaml
 
 `task qa:database` 负责 migration roundtrip、integration、E2E 和临时数据库清理。
 
-E2E 管理请求必须携带真实签发的 Bearer JWT；注入 `AllowAll` 只替换内容授权策略，不绕过 HTTP 认证。类型与标签写入使用 `/api/v1/manage/article-types`、`/api/v1/manage/tags`，创建后的管理读取使用返回的 `Location`。默认认证策略的未认证写入验证 `401`，显式注入 `DenyAll` 后的已认证写入验证 `403`；两者均断言 Problem 响应及数据库无副作用。
+E2E 使用正式 REST 路由和独立测试库。[会话与资料夹具](../../../../backend/internal/e2e/session_e2e_test.go)替代外部依赖，保留 Cookie 选择、同源校验、预期用户比对和动作授权，不能代替真实 IAM 登录联验。
+
+[权限与署名场景](../../../../backend/internal/e2e/article_access_e2e_test.go)验证会话凭据不完整时返回 `401`，写入来源或防跨站标记无效、账号不符、缺少操作权限时返回 `403`。拒绝写入后比对数据库快照；跨账号发布和编辑成功后，匿名读取应看到新正文和原作者署名。类型与标签写入使用 `/api/v1/manage/article-types`、`/api/v1/manage/tags`，创建后的管理读取使用返回的 `Location`。
 
 公开类型与标签列表必须显式提供 `page`、`pageSize`，且只返回关联已发布文章的资源。验证未关联公开文章的分类或标签重启后仍持久化时，应读取管理端资源，不能以公开列表的可见性替代持久化断言。
 
@@ -244,6 +248,7 @@ task qa:static
 [ ] OpenAPI 源契约已更新
 [ ] bindings 已重新生成
 [ ] 内嵌 OpenAPI 文档已同步
+[ ] 修改权限清单后已同步并跟踪 Go 和前端权限常量
 [ ] 路径、operationId、Schema 和响应 Header 测试已更新
 [ ] 管理写操作使用管理端路径
 [ ] 适用的 If-Match/ETag 行为已覆盖

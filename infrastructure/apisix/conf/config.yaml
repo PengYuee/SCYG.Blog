@@ -9,7 +9,10 @@ apisix:
   enable_control: false
   enable_server_tokens: false
   ssl:
-    enable: false
+    enable: ${{BLOG_HTTPS:=false}}
+    listen:
+      - port: 8443
+    ssl_protocols: TLSv1.2 TLSv1.3
   router:
     http: radixtree_uri_with_parameter
   status:
@@ -24,6 +27,7 @@ plugins:
 stream_plugins: []
 
 nginx_config:
+  envs: [BLOG_TLS_CERT, BLOG_TLS_KEY]
   worker_processes: 2
   http:
     # 没有前置 TCP 代理，不从外部 X-Real-IP 改写连接来源。
@@ -62,3 +66,5 @@ nginx_config:
   http_server_configuration_snippet: |
     proxy_request_buffering off;
     proxy_next_upstream off;
+    # 仅本机 HTTPS 联调挂载同源页面入口。
+    include /usr/local/apisix/conf/blog-local/*.conf;

@@ -2,6 +2,7 @@ package taxonomy
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,6 +14,27 @@ import (
 
 // Repository is the concrete taxonomy persistence boundary.
 type Repository struct{ db *gorm.DB }
+
+// 同一页的总数和列表必须来自同一快照，避免并发增删或发布文章导致条数不符。
+func (repo *Repository) withPageSnapshot(ctx context.Context, read func(*gorm.DB) error) error {
+	err := repo.db.WithContext(ctx).Transaction(read, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return translateDatabase(err)
+}
+
+func (repo *Repository) readPage(ctx context.Context, table, columns, name, order string, page, size int, rows any) (int64, error) {
+	var total int64
+	err := repo.withPageSnapshot(ctx, func(tx *gorm.DB) error {
+		query := tx.Table(table).Where("is_deleted = false")
+		if value := strings.TrimSpace(name); value != "" {
+			query = query.Where("name ILIKE ?", "%"+value+"%")
+		}
+		if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {
+			return err
+		}
+		return query.Select(columns).Order(order).Limit(size).Offset((page - 1) * size).Scan(rows).Error
+	})
+	return total, err
+}
 
 // NewRepository creates a taxonomy repository over one GORM handle.
 func NewRepository(db *gorm.DB) (*Repository, error) {

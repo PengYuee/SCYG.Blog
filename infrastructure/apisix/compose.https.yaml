@@ -1,0 +1,38 @@
+services:
+  apisix:
+    environment:
+      BLOG_HTTPS: "true"
+      BLOG_SSLS: '[{id: blog, snis: [blog.localhost], cert: "$$ENV://BLOG_TLS_CERT", key: "$$ENV://BLOG_TLS_KEY"}]'
+    # 仅在容器内读取 PEM，Compose 配置和路由文件均不保存私钥。
+    command:
+      - /bin/bash
+      - -ec
+      - |
+        BLOG_TLS_CERT=$$(< /run/blog-tls/blog.localhost.pem)
+        BLOG_TLS_KEY=$$(< /run/blog-tls/blog.localhost-key.pem)
+        test -n "$$BLOG_TLS_CERT" && test -n "$$BLOG_TLS_KEY" || exit 1
+        export BLOG_TLS_CERT BLOG_TLS_KEY
+        exec /docker-entrypoint.sh docker-start
+    healthcheck:
+      # 从业务监听器验证证书和路由阶段，不依赖 Blog 或 Vite 已启动。
+      test:
+        - CMD
+        - /bin/bash
+        - -ec
+        - |
+          set -o pipefail
+          printf 'GET /ready HTTP/1.0\r\nHost: blog.localhost:8443\r\n\r\n' |
+            openssl s_client -quiet -connect 127.0.0.1:8443 -servername blog.localhost \
+              -verify_hostname blog.localhost -verify_return_error -partial_chain \
+              -CAfile /run/blog-tls/blog.localhost.pem |
+            grep -E '^HTTP/1\.[01] 404 '
+    ports: !override
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./conf/https.conf:/usr/local/apisix/conf/blog-local/https.conf:ro
+      - type: bind
+        source: ${BLOG_TLS_DIR:?Set BLOG_TLS_DIR to the local Blog certificate directory}
+        target: /run/blog-tls
+        read_only: true
+        bind:
+          create_host_path: false

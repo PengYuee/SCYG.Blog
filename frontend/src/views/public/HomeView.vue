@@ -123,9 +123,10 @@ async function tryAi(): Promise<void> {
   await switchMode("ai")
 }
 async function restartAi(): Promise<void> {
-  ai.restart()
+  ai.restart(runId.value)
   runId.value = undefined
   if (parsed.value.success) await navigate(parsed.value.data, "ai")
+  document.getElementById("content-search-input")?.focus()
 }
 async function restoreAbandonFocus(): Promise<void> {
   await nextTick()
@@ -181,7 +182,7 @@ async function restoreAbandonFocus(): Promise<void> {
         </div>
 
         <section v-show="parsed.success && mode === 'ai'" aria-label="公共 AI 搜索">
-          <PublicSearchResult v-if="runId" v-show="showRunResults" :key="runId" :run-id="runId" />
+          <PublicSearchResult v-if="runId" v-show="showRunResults" :key="runId" :run-id="runId" @restart="restartAi" />
           <ArticleSection v-if="!showRunResults" title="最新文章" :articles="[]" :categories="categories" list>
             <template #description>
               <div class="search-result-summary" :aria-busy="busy">

@@ -2,10 +2,12 @@
 # Go 构建镜像固定版本和官方多架构摘要。
 FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
 WORKDIR /repo/backend
+ENV GOPRIVATE=github.com/PengYuee/SCYG.IAM
 COPY backend/go.mod backend/go.sum ./
-RUN --mount=type=cache,target=/go/pkg/mod go mod download
+# 依赖保留在构建层，后续编译不依赖可回收的缓存挂载或 GitHub 凭据。
+RUN --mount=type=secret,id=go_netrc,target=/root/.netrc,required=true go mod download
 COPY contracts /repo/contracts
-RUN --mount=type=cache,target=/go/pkg/mod go run github.com/bufbuild/buf/cmd/buf@v1.47.2 generate /repo/contracts --template /repo/contracts/buf.gen.go.yaml --output /repo/backend/internal/generated/proto
+RUN --mount=type=cache,target=/root/.cache/go-build go run github.com/bufbuild/buf/cmd/buf@v1.47.2 generate /repo/contracts --template /repo/contracts/buf.gen.go.yaml --output /repo/backend/internal/generated/proto
 COPY backend/api ./api
 COPY backend/cmd ./cmd
 COPY backend/internal ./internal

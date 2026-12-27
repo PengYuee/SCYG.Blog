@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { Dialog, DialogPanel, DialogTitle, TransitionChild, TransitionRoot } from "@headlessui/vue"
 import { XMarkIcon } from "@heroicons/vue/24/outline"
+import { inject } from "vue"
+import { authorSuspendedKey } from "@/services/auth-session"
+
+const suspended = inject(authorSuspendedKey, null)
 
 /** 弹窗输入属性。 */
 type Props = {
@@ -19,7 +23,7 @@ defineEmits<{ close: []; closed: [] }>()
 </script>
 
 <template>
-  <TransitionRoot appear :show="open" @after-leave="$emit('closed')">
+  <TransitionRoot v-if="!suspended" appear :show="open" @after-leave="$emit('closed')">
     <Dialog as="div" class="relative z-50" @close="$emit('close')">
       <TransitionChild
         enter="ease-out duration-200"

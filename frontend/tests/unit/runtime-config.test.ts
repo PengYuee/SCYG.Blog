@@ -1,7 +1,12 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { RuntimeConfigError, loadRuntimeConfig, parseRuntimeConfig } from "@/config/runtime"
 
 describe("runtime configuration boundary", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", { location: new URL("https://api.example.test/articles/42") })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+
   it("parses an HTTPS server URL", () => {
     // Given / When: current public config shape crosses the boundary.
     const config = parseRuntimeConfig({ serverUrl: "https://api.example.test/" })
@@ -23,14 +28,18 @@ describe("runtime configuration boundary", () => {
     expect(error.code).toBe("CONFIG_INVALID")
   })
 
+  it.each(["https://other.test", "https://api.example.test/api", "https://api.example.test:8443", "http://api.example.test"])("拒绝非本站根地址 %s", (serverUrl) => {
+    expect(captureConfigError(() => parseRuntimeConfig({ serverUrl })).code).toBe("CONFIG_INVALID")
+  })
+
   it("loads config asynchronously from the public runtime file", async () => {
     // Given: the runtime endpoint returns the deployed configuration.
-    const fetcher = vi.fn(async () => new Response('{"serverUrl":"http://localhost:5000/api"}'))
+    const fetcher = vi.fn(async () => new Response('{"serverUrl":"/"}'))
     // When: configuration is loaded.
     const config = await loadRuntimeConfig(fetcher)
     // Then: the fixed public path and parsed value are used.
     expect(fetcher).toHaveBeenCalledWith("/config.json", expect.objectContaining({ signal: expect.any(AbortSignal) }))
-    expect(config.serverUrl).toBe("http://localhost:5000/api")
+    expect(config.serverUrl).toBe("https://api.example.test")
   })
 
   it("converts malformed JSON to CONFIG_INVALID instead of SyntaxError", async () => {

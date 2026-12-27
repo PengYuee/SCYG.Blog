@@ -9,7 +9,7 @@
 1. `dist/` 中的 HTML、JavaScript、CSS 和静态资源；
 2. 同源 `/config.json`；
 3. 对客户端路由的 SPA history fallback；
-4. 浏览器可访问的后端 HTTP(S) 地址。
+4. 与页面同源的 HTTPS API、媒体和 SSE 入口。
 
 仓库当前没有前端容器、Web Server、CDN 或发布流水线配置。本文定义应用可确认的部署契约，不宣称某个托管平台已经实现这些要求。
 
@@ -24,7 +24,7 @@ pnpm build
 
 `pnpm build` 先运行 `vue-tsc -b`，再由 Vite 输出 `dist/`。构建失败时不得发布旧目录与新配置的混合结果。
 
-`public/` 下的文件由 Vite 复制到构建根目录，因此仓库中的 `public/config.json` 会成为 `dist/config.json`。部署流程可以在构建后替换该文件，从而为不同环境设置后端地址，无需重新编译 JavaScript。
+`public/` 下的文件由 Vite 复制到构建根目录，因此仓库中的 `public/config.json` 会成为 `dist/config.json`。不同环境可沿用默认值 `/`，由本站网关选择后端上游。
 
 ## 运行时配置契约
 
@@ -32,7 +32,7 @@ pnpm build
 
 ```json
 {
-  "serverUrl": "https://api.example.test"
+  "serverUrl": "/"
 }
 ```
 
@@ -40,20 +40,20 @@ pnpm build
 
 - 响应必须是成功状态和有效 JSON；
 - 顶层必须是对象，不能包含未声明字段；
-- `serverUrl` 必填，必须是绝对 HTTP(S) URL；
-- 末尾单个 `/` 会在浏览器内归一化移除；
+- `serverUrl` 必填，只接受 `/` 或与 `window.location.origin` 相同的绝对根地址（可带一个末尾 `/`），运行时统一使用 `window.location.origin`；
+- 页面必须使用 HTTPS，仅开发模式允许 HTTP；不支持跨域地址或部署路径前缀；
 - 浏览器请求配置的超时为 10 秒；
 - 配置必须在页面加载时可用，应用不会用编译期地址兜底。
 
-`serverUrl` 指向浏览器可访问的 [APISIX 入口](../../infrastructure/apisix.md)，不是容器内部地址。本机保留默认值，以便已有的文章绝对图片地址继续可用。跨域预检由 Blog 处理，配置允许的前端来源后，脚本可以读取 `Retry-After`、`ETag` 和 `X-Request-ID`。不要在网关重复添加 CORS 响应头。
+本机联调按 [APISIX 同源 HTTPS 入口](../../infrastructure/apisix.md#本机同源-https)访问，不直接打开 Vite 或后端端口。放宽 CORS 不能绕过[运行时校验](../../../frontend/src/config/runtime.ts)。
 
-AI 的普通请求与 SSE 使用同一个 serverUrl，包括部署路径前缀；网关须转发 Bearer、Idempotency-Key 和 opaque Last-Event-ID，保留 SSE 的持续连接及错误响应，向浏览器暴露 Retry-After。浏览器不连接 Agent/Redis/Provider。后端启用及公共控制前提见 [Agent 公共搜索控制](../agent/public-search.md)，作者操作和匿名凭证恢复见 [AI 使用说明](ai.md)。
+AI 的普通请求与 SSE 使用同一个本站入口；网关按请求转发会话 Cookie 或匿名 Bearer、Idempotency-Key 和 Last-Event-ID，保留 SSE 的持续连接及错误响应，向浏览器暴露 Retry-After。浏览器不连接 Agent/Redis/Provider。后端启用及公共控制前提见 [Agent 公共搜索控制](../agent/public-search.md)，作者操作和匿名凭证恢复见 [AI 使用说明](ai.md)。
 
 建议让 `config.json` 使用可及时刷新的缓存策略，并让带内容哈希的构建资源使用长期缓存；这是部署建议，不是仓库内已经实现的托管配置。
 
 ## 静态托管要求
 
-前端使用 `createWebHistory`。托管方应按以下优先级处理请求：
+前端使用 `createWebHistory`。先按[网关路由](../../infrastructure/apisix.md#路由与传输)转发 API（含登录回调和 SSE）及媒体请求，其余前端请求按以下优先级处理：
 
 1. 存在的静态文件按原路径返回，例如 `/assets/**`、`/favicon.svg`、`/config.json`；
 2. 其他前端页面路径返回 `index.html`，由 Vue Router 解析；
@@ -66,9 +66,9 @@ AI 的普通请求与 SSE 使用同一个 serverUrl，包括部署路径前缀�
 - `/articles/<有效文章标识>`
 - `/admin`
 - `/ai/search` 与 `/ai/search/runs/<当前匿名主体任务标识>`
-- `/author/ai` 与 `/author/ai/runs/<当前作者任务标识>`
+- `/author/ai` 与 `/author/ai/runs/<任务标识>`
 
-作者路径需要后端签发的有效短期 Bearer 会话；匿名深链由应用跳转到 `/login`。
+作者路由按[实际权限](../../requirements/iam.md#业务权限清单)开放。前后端须配套发布，网关应保留 `X-Expected-User-Id`、`Origin` 和 `X-CSRF-Protection`；更新后刷新旧页面。
 
 ## 发布步骤
 
@@ -97,14 +97,18 @@ AI 的普通请求与 SSE 使用同一个 serverUrl，包括部署路径前缀�
 3. 打开 `/admin`，确认由应用呈现管理后台不可用状态。
 4. 打开未知非管理地址，确认由公共 404 页面处理。
 
-### 生产认证边界
+### 登录与作者访问边界
 
-1. 匿名打开作者地址，确认跳转 `/login` 且 `redirect` 保留原站内地址。
-2. 使用目标后端的活动用户登录，确认返回作者页面，并在受保护请求中发送 Bearer Token。
-3. 退出登录后确认 localStorage 会话被删除，再次访问作者地址会重新要求登录。
+在已配置 IAM 的[同源 HTTPS 环境](../../infrastructure/apisix.md#本机同源-https)核对：
+
+1. 从 `/login` 前往 IAM 登录，成功回调后返回首页，刷新后通过 `/api/v1/auth/me` 恢复会话。
+2. 未登录访问 `/author/ai` 时保留站内目标并提示登录；登录后缺任一作者 AI 权限应回首页且保持登录，有双权限或全权限应进入工作台。
+3. 退出时确认浏览器先结束本站会话，再前往 IAM，最终回到登记页面。
 4. 检查目标 Microsoft Edge 桌面视口；当前支持下限为 `1024px`。
 
 ### 真实作者写入
+
+仅在获准写入的隔离环境中使用具有创建、读取和编辑权限的验收账号。旧回执不代替当前版本联验。
 
 1. 准备活动账号及明确允许写入的测试分类、标签和文章，不覆盖既有业务内容。
 2. 在作者 UI 创建含多段 Markdown 的草稿，确认保存成功后自动进入编辑地址；刷新后标题、slug、分类、标签及原始正文保持一致。
@@ -114,20 +118,22 @@ AI 的普通请求与 SSE 使用同一个 serverUrl，包括部署路径前缀�
 
 ### 真实 AI 链路
 
-使用专用账号和标记数据，分别从作者工作台发起四能力，观察真实 Run、SSE 与结果；写作启用两项准备时逐次提交文本、参考选择和最终确认。匿名公共搜索须在无作者登录的 tab 创建、刷新恢复，实际模型输入及引用只能使用公开内容。
+从首页创建匿名公共搜索并刷新恢复，确认使用独立匿名凭证，实际模型输入及引用只能使用公开内容。
 
-验证丢失响应、离页、断线、取消、错误输入和账号隔离时，按 [AI 任务](../../modules/ai-assistance.md)与[公共搜索](../../modules/public-ai-search.md)的现行规则判断结果。复制结果不能改另页未保存草稿；不能以 fixture、HTTP 200 或旧回执代替目标部署环境的真实运行。
+验证丢失响应、离页、断线、取消、错误输入和身份隔离时，按[公共搜索](../../modules/public-ai-search.md)的规则判断结果。不能以 fixture、HTTP 200 或旧回执代替目标部署环境的真实运行。
+
+作者工作台四项能力、写作交互和复制结果属于[切换前的作者验收场景](../../modules/ai-assistance.md)，不能证明本批作者 AI 可用。
 
 ### 自动化生产验收
 
-如需运行仓库内的预构建产物验收：
+按[验证命令](development.md#验证命令)准备本机 Edge 和 `BLOG_TLS_DIR`。下列命令会先构建生产产物，再启动本机 HTTPS 预览：
 
 ```powershell
-pnpm build
+$env:CI = ""
 pnpm test:e2e:production
 ```
 
-该命令使用本地 Microsoft Edge，并只运行 `tests/e2e/t13`；API 响应使用受控 fixture。它不是对真实后端、生产域名、网关或 CDN 的验收，目标环境仍须完成上述活动用户登录与写入验证。
+该命令只运行 `tests/e2e/t13`。API 响应使用受控夹具，不替代真实 IAM、后端、生产域名、网关或 CDN 验收。
 
 ## 故障处理
 
@@ -136,9 +142,9 @@ pnpm test:e2e:production
 | 页面显示运行时配置错误 | `/config.json` 状态、内容类型、JSON、`serverUrl` | 恢复有效配置；不需要重新构建 JavaScript。 |
 | `/config.json` 返回 HTML | 托管 fallback 顺序 | 将真实文件匹配放在 SPA fallback 之前。 |
 | 首页可开，刷新子路由 404 | Web Server 或 CDN 路由规则 | 为非静态文件的页面请求配置 `index.html` fallback。 |
-| 页面启动但列表或详情请求失败 | Network 中目标 URL、CORS、后端状态 | 修正 `serverUrl`、跨域策略或恢复后端。 |
+| 页面启动但列表或详情请求失败 | Network 中目标 URL、网关上游、后端状态 | 确认请求与页面同源，检查网关转发和后端。 |
 | API 返回成功但页面拒绝数据 | 响应结构与前端 Zod Schema | 对齐后端响应和 `src/request/api/` 当前契约，不在页面绕过校验。 |
-| 登录后立即返回登录页或受保护请求返回 `401` | 登录响应、令牌过期时间、后端 JWT 配置和浏览器 Network | 对齐后端认证配置；不要在前端伪造 refresh 或延长令牌。 |
+| 登录后 `me` 返回 `401` | HTTPS 入口、IAM 回调登记、本站会话 Cookie 是否随请求发送 | 按[登录与会话](../../modules/authentication.md)核对配置，不记录 Cookie 或回调授权码。 |
 | 新版本样式或脚本不一致 | HTML 与哈希资源是否来自同一批次 | 原子替换完整产物并清理错误缓存，不单独拼接版本文件。 |
 
 ## 回滚

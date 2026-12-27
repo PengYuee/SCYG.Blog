@@ -4,6 +4,9 @@
 .omo
 **/.env
 **/.env.*
+**/.netrc
+**/_netrc
+**/blog.session
 **/.venv
 **/__pycache__
 **/.pytest_cache

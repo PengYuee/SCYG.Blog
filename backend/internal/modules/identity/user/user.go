@@ -1,18 +1,10 @@
 package user
 
 import (
-	"errors"
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
-)
-
-var (
-	// ErrInvalidUser indicates that a user value violates its invariants.
-	ErrInvalidUser = errors.New("invalid user")
-	// ErrInvalidCredentials indicates that a password does not match.
-	ErrInvalidCredentials = errors.New("invalid credentials")
+	"github.com/google/uuid"
 )
 
 // ID is the stable 32-character lowercase hexadecimal user identifier.
@@ -34,35 +26,25 @@ func ParseID(raw string) (ID, error) {
 // String returns the persisted identifier.
 func (id ID) String() string { return string(id) }
 
-// User is an authenticated account.
+// User links one Blog account to a verified IAM identity.
 type User struct {
-	ID           ID
-	Username     string
-	passwordHash string
-	Active       bool
-	CreatedAt    time.Time
-	UpdatedAt    *time.Time
+	// ID is the local identifier used by content and Agent.
+	ID ID
+	// IAMIssuer is the exact issuer verified by the authentication layer.
+	IAMIssuer string
+	// IAMUserID is the issuer-scoped subject, not the local ID.
+	IAMUserID string
+	// CreatedAt is the time of the first successful association.
+	CreatedAt time.Time
+	// UpdatedAt is nil until the local record changes.
+	UpdatedAt *time.Time
 }
 
-// Reconstitute rebuilds a user from its persisted credential state.
-func Reconstitute(id ID, username, passwordHash string, active bool, createdAt time.Time, updatedAt *time.Time) (*User, error) {
-	value := &User{ID: id, Username: username, passwordHash: passwordHash, Active: active, CreatedAt: createdAt, UpdatedAt: updatedAt}
-	if err := validateUser(*value); err != nil {
-		return nil, err
+func validateIdentity(issuer, subject string) error {
+	if issuer == "" || issuer != strings.TrimSpace(issuer) || len(subject) != 36 {
+		return ErrInvalidUser
 	}
-	return value, nil
-}
-
-// VerifyPassword checks a plaintext password against the stored bcrypt hash.
-func (value *User) VerifyPassword(password string) error {
-	if value == nil || !value.Active || bcrypt.CompareHashAndPassword([]byte(value.passwordHash), []byte(password)) != nil {
-		return ErrInvalidCredentials
-	}
-	return nil
-}
-
-func validateUser(value User) error {
-	if _, err := ParseID(value.ID.String()); err != nil || strings.TrimSpace(value.Username) == "" || len(value.Username) > 64 || value.passwordHash == "" || value.CreatedAt.IsZero() {
+	if id, err := uuid.Parse(subject); err != nil || id == uuid.Nil {
 		return ErrInvalidUser
 	}
 	return nil

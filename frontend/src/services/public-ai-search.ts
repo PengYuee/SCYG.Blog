@@ -69,8 +69,15 @@ export function usePublicAiSearch() {
     error.value = null
     persist()
   }
-  function restart(): void {
-    if (!invalidated.value) return
+  function restart(inaccessibleRun?: string): void {
+    if (!invalidated.value) {
+      // 任务不可用不等于匿名身份失效，不替换凭证、额度或未确认的创建操作。
+      if (inaccessibleRun && lastRun.value === inaccessibleRun) {
+        lastRun.value = undefined
+        persist()
+      }
+      return
+    }
     generation += 1
     controller = new AbortController()
     storageKey = "scyg.ai.anonymous.new.workspace"

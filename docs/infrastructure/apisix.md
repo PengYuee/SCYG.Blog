@@ -1,19 +1,19 @@
 # APISIX 网关运行手册
 
-浏览器继续使用 `http://127.0.0.1:8080`。本机运行 Blog 时只启动网关容器；同时运行 Blog、Agent 和数据库容器时使用根 Compose。两种方式默认占用同一个宿主端口，选一种即可。
+本机联调 IAM 时，从 **`https://blog.localhost:8443`** 打开博客。页面、API、登录回调、媒体和事件流共用这个入口。只检查后端接口时，仍可使用独立网关或根 Compose 的 HTTP 入口；它们不提供页面，不能替代同源 HTTPS 联调。
 
-**目录**：[入口与端口](#入口与端口) · [独立启动](#独立启动) · [联合部署](#联合部署) · [客户端地址](#客户端地址) · [路由与传输](#路由与传输) · [检查与排障](#检查与排障) · [更新配置](#更新配置) · [回退](#回退)
+**目录**：[入口与端口](#入口与端口) · [独立启动](#独立启动) · [本机同源 HTTPS](#本机同源-https) · [联合部署](#联合部署) · [客户端地址](#客户端地址) · [路由与传输](#路由与传输) · [检查与排障](#检查与排障) · [更新配置](#更新配置) · [回退](#回退)
 
 ## 入口与端口
 
 | 位置 | 独立网关 + 本机 Blog | 根 Compose |
 | --- | --- | --- |
-| 前端 | `http://localhost:5173` | 前端仍单独运行或托管 |
-| APISIX | `127.0.0.1:8080` → 容器 `9080` | 相同，可用 `SCYG_API_PORT` 调整宿主端口 |
+| 前端 | HTTPS 模式下网关访问 `host.docker.internal:5173` | 前端仍须另行同源托管 |
+| APISIX | 默认 `127.0.0.1:8080` → 容器 `9080`；HTTPS 模式仅发布 `127.0.0.1:8443` | 默认 HTTP，可用 `SCYG_API_PORT` 调整宿主端口 |
 | Blog HTTP 上游 | `host.docker.internal:8082` | `blog:8080`，不发布到宿主机 |
 | Blog → Agent gRPC | `127.0.0.1:9090` | `agent:9090` |
 | Agent → Blog gRPC | `127.0.0.1:50051` | `blog:9091` |
-| 网关就绪检查 | 容器内 `127.0.0.1:7085/status/ready` | 相同 |
+| 网关就绪检查 | HTTP：容器内 `127.0.0.1:7085/status/ready`；HTTPS：校验证书并确认业务入口 `/ready` 返回 `404` | 同独立 HTTP 模式 |
 
 [独立 Compose](../../infrastructure/apisix/compose.yaml) 固定官方镜像版本和摘要。[根 Compose](../../compose.yaml) 通过 `extends` 复用服务定义。APISIX 使用 [Standalone 文件模式](https://apisix.apache.org/docs/apisix/deployment-modes/#file-driven)，不需要 etcd、管理接口或控制台。默认入口仅供本机使用，不是公网 HTTPS 部署。
 
@@ -39,7 +39,7 @@ Set-Location backend
 go run ./cmd/api -config config.local.yaml
 ```
 
-在第二个终端检查上游，再启动网关：
+联调 IAM 时继续[本机同源 HTTPS](#本机同源-https)，跳过以下 HTTP 命令。只检查 API 时，在第二个终端检查上游，再启动网关：
 
 ```powershell
 $gateway = "infrastructure/apisix/compose.yaml"
@@ -53,7 +53,32 @@ docker compose -f $gateway ps
 
 如需更换上游，在启动网关的终端设置 `$env:BLOG_UPSTREAM`，格式为 `主机名:端口`，不带协议或路径。容器内 `127.0.0.1` 指向网关自己，不能用来访问宿主机。
 
+## 本机同源 HTTPS
+
+使用 Docker Desktop 和 Compose 2.24.4 或更新版本。[HTTPS 覆盖文件](../../infrastructure/apisix/compose.https.yaml)用 `!override` 替换端口映射，和独立 HTTP 模式共用一个网关实例。切换模式会断开已有连接，不要把覆盖文件直接叠加到根 Compose。
+
+1. 让 `blog.localhost` 解析到 `127.0.0.1`。在工作区外的专用目录准备浏览器及系统信任的 `blog.localhost.pem`（证书链，SAN 包含 `blog.localhost`）和 `blog.localhost-key.pem`（匹配的无口令 PEM 私钥）。目录将只读挂载给网关，不放 CA 私钥或其他凭据。不要关闭证书校验。
+2. 按[独立启动](#独立启动)准备 Blog。将 Blog 外部来源设为 `https://blog.localhost:8443`，IAM 使用独立主机。向 IAM 精确登记 `https://blog.localhost:8443/api/v1/auth/callback`，退出后返回地址也要与 Blog 配置逐字相同（如 `https://blog.localhost:8443/`）。`POST /api/v1/auth/logout` 是本站退出接口，不是退出后的页面。
+3. 在已准备好前端依赖的终端运行 `pnpm --dir frontend dev --host 127.0.0.1 --port 5173 --strictPort`。保留[前端运行时配置](../../frontend/public/config.json)中的 `serverUrl: "/"`，不要在浏览器直接打开 Vite 端口。
+4. 另开终端，在仓库根目录执行：
+
+```powershell
+$env:BLOG_TLS_DIR = "D:\local-certs\blog" # 替换为上述专用目录
+$gateway = "infrastructure/apisix/compose.yaml"
+$https = "infrastructure/apisix/compose.https.yaml"
+Invoke-RestMethod http://127.0.0.1:8082/ready
+docker compose -f $gateway -f $https config --quiet
+docker compose -f $gateway -f $https up -d --wait
+docker compose -f $gateway -f $https ps
+```
+
+打开 `https://blog.localhost:8443`，确认没有证书警告，刷新文章详情仍能加载。检查 `/config.json`、文章列表和已有图片均来自该来源，`/internal/iam/permissions` 和 `/ready` 返回 `404` 而非首页。若只有页面返回 `502`，检查容器到宿主机 `5173` 的连通性；容器健康并不表示 Vite 已就绪。
+
+在配好 IAM 的环境中从页面发起登录。成功回调应由 Blog 返回 `303`，浏览器回到本站后能通过 `/api/v1/auth/me` 恢复会话。退出时确认浏览器继续访问 IAM 并返回登记页面。再按[检查与排障](#检查与排障)分别核对匿名和作者事件流。仅核对状态码、来源和凭据是否携带，不复制回调完整地址、Cookie、令牌或含凭据的网络记录。
+
 ## 联合部署
+
+下列默认 HTTP 命令不用于 IAM 登录。执行[联合验收](../services/agent/operations.md#完整门禁与运行证据)时，脚本依次加载根 `compose.yaml`、`infrastructure/apisix/compose.https.yaml` 和根 [compose.qa.yaml](../../compose.qa.yaml)。最后一层按仓库根路径挂载[验收配置](../../infrastructure/apisix/conf/qa.conf)，用固定登录落地页代替 Vite，只发布回环 HTTPS 8443。不要省略最后一层，也不要将验收入口作为生产 TLS 配置。
 
 按 [Agent 联合运行说明](../services/agent/operations.md#认证与内部网络边界)填写根 `.env`。首次启动会构建 Blog 和 Agent，并执行各自的初始化任务。确认目标数据库、凭据、数据卷与 Provider 属于本次部署环境后执行：
 
@@ -66,7 +91,9 @@ docker compose port apisix 9080
 
 不要把含真实凭据的完整展开配置写入日志。根拓扑将 `BLOG_UPSTREAM` 固定为 `blog:8080`。网关等 Blog 容器健康后启动，不等待 Agent。Agent 的宿主健康端口默认只绑定 `127.0.0.1:8081`；两个 gRPC 端口均不发布。
 
-并行部署或与 VPN 网段冲突时，在根 `.env` 一起调整 `SCYG_GATEWAY_SUBNET` 和 `SCYG_GATEWAY_IP`，保证地址属于该网段且不占用网络网关地址。并行实例还需不同的项目名、业务端口和 Agent 健康端口。更换网络前安排停机窗口，不删除数据卷。
+启动前检查 Docker 网络和宿主路由。代理专网 `SCYG_GATEWAY_SUBNET` 内，APISIX 使用 `SCYG_GATEWAY_IP`，Blog 使用 `SCYG_BLOG_PROXY_IP`。两者必须不同，且不要占用网段的网关地址。只固定 APISIX 地址时，先启动的 Blog 可能动态占用该地址。修改网段时同步修改两个地址，Blog 仍只信任 APISIX。
+
+联合验收还需独立的 `SCYG_QA_SUBNET` 供内部服务使用，不能与代理专网、已有网络或宿主路由重叠。验收独占回环 8443；其他并行实例还需不同的项目名、业务端口和 Agent 健康端口。更换已有网络前安排停机窗口，不删除数据卷。
 
 ## 客户端地址
 
@@ -77,7 +104,8 @@ docker compose port apisix 9080
 **Windows 本机开发**：在第二个终端通过网关请求文章列表，趁上游连接仍保持时检查 Blog 的入站连接。不要直连 `8082` 做这项检查。
 
 ```powershell
-Invoke-RestMethod "http://127.0.0.1:8080/api/v1/articles?page=1&pageSize=1" | Out-Null
+$base = "https://blog.localhost:8443" # 仅 HTTP 模式改为 http://127.0.0.1:8080
+Invoke-RestMethod "$base/api/v1/articles?page=1&pageSize=1" | Out-Null
 Get-NetTCPConnection -LocalPort 8082 -State Established |
     Select-Object LocalAddress, RemoteAddress, OwningProcess
 ```
@@ -90,6 +118,10 @@ Get-NetTCPConnection -LocalPort 8082 -State Established |
 
 [apisix.yaml](../../infrastructure/apisix/conf/apisix.yaml) 的三条路由共用 `blog-http` 服务与 `blog` 上游，不重试写请求，也不改写业务前缀。
 
+本机 [HTTPS 覆盖文件](../../infrastructure/apisix/compose.https.yaml)在容器启动时读取挂载的 PEM，供 APISIX 原生 SSL 监听器按 `blog.localhost` 匹配证书。[页面转发配置](../../infrastructure/apisix/conf/https.conf)只限制来源和转发页面，不再单独声明静态 TLS 监听器。HTTP 模式不加载证书。
+
+API 和媒体请求保留原始 `Host` 和 `Origin`。APISIX 按连接和外部主机生成 `X-Forwarded-Proto`、`X-Forwarded-Host` 和 `X-Forwarded-Port`。Blog 接收会话 Cookie、匿名 `Authorization` 及 `Last-Event-ID`，响应的 `Set-Cookie` 与跳转地址原样返回。网关不替 Blog 鉴权。页面、前端资源与热更新 WebSocket 交给 Vite，不向它传递 Cookie、授权头或 Referer。
+
 | 路径 | 行为 |
 | --- | --- |
 | `/api/v1/*` | 包括登录、作者管理、图片上传、AI 和跨域预检。认证、CORS、限流与业务错误仍由 Blog 处理。 |
@@ -101,7 +133,7 @@ Get-NetTCPConnection -LocalPort 8082 -State Established |
 ## 检查与排障
 
 ```powershell
-$base = "http://127.0.0.1:8080"
+$base = "https://blog.localhost:8443" # 仅 HTTP 模式改为 http://127.0.0.1:8080
 curl.exe -i -H "X-Request-ID: gateway-check" "$base/api/v1/articles?page=1&pageSize=1"
 curl.exe -i "$base/ready"
 docker compose -f infrastructure/apisix/compose.yaml logs --tail 30 apisix
@@ -111,9 +143,11 @@ docker compose -f infrastructure/apisix/compose.yaml logs --tail 30 apisix
 
 对照访问日志时，网关标准输出中的 `requestId` 对应 Blog 的 `request_id`。本机 `development` 可在启动 Blog 前设置工作区外的绝对路径 `SCYG_LOG_ROOT`；保留控制台文本，同时把访问记录写入 `blog-backend` 子目录。分卷与清理参数见[配置模板](../../backend/config.example.yaml)的 `log` 段。网关与后端不记录查询串；疑似凭据的编号不写入日志，超长或疑似敏感的 `User-Agent` 会被遮盖。
 
+本机 HTTPS 模式还关闭业务监听器的原始 Nginx 错误日志，避免上游连接失败时把带授权码的请求行或 Referer 写入日志。启动诊断和脱敏的 JSON 访问日志仍保留。回调成功或失败时，网关访问日志都应只显示 `/api/v1/auth/callback`，不含 `code`、`state` 或响应头。不要用默认 HTTP 模式接收 IAM 回调。
+
 | 现象 | 检查 |
 | --- | --- |
-| 网关不健康 | 容器健康检查请求内部 [Status API](https://apisix.apache.org/docs/apisix/status-api/)。检查启动日志、文件挂载、上游变量及文件末尾 `#END`。 |
+| 网关不健康 | HTTP 模式检查内部 [Status API](https://apisix.apache.org/docs/apisix/status-api/)。HTTPS 模式检查证书主机名、有效期、私钥匹配及业务入口 `/ready` 是否为 `404`。两种模式都应核对启动日志、文件挂载、上游变量及文件末尾 `#END`。 |
 | 网关健康但业务不可达 | 先检查 Blog 自身就绪状态。本机确认 [Docker Desktop 宿主机地址](https://docs.docker.com/desktop/features/networking/networking-how-tos/#connect-a-container-to-a-service-on-the-host)、监听和防火墙。回环不可达时只绑定已核实的内部接口并限制来源，不直接开放公网监听。 |
 | 请求失败 | 按响应 `X-Request-ID` 关联 JSON 访问日志与 Blog 日志。缺少编号时网关生成，非法编号由 Blog 替换。比较 `status`、`upstreamStatus`、`upstreamTime`；未到达 Blog 的错误没有 Blog 业务响应。 |
 | 网关记录 `499` | 客户端在响应前断开时，访问日志使用网关侧请求编号。此时 Blog 可能记录已取消的查询失败；先确认完整请求能否正常返回。 |
@@ -123,6 +157,8 @@ docker compose -f infrastructure/apisix/compose.yaml logs --tail 30 apisix
 业务验收按[前端发布验证](../services/frontend/operations.md#发布验证)操作。使用获准的测试内容和模型额度，不在日志中记录凭证、正文或完整事件数据。
 
 ## 更新配置
+
+HTTPS 模式下，启动或重建时始终用 `docker compose -f $gateway -f $https`，更换证书或 `https.conf` 后按第 4 步重建。只用基础文件重建会切回 HTTP。
 
 1. 保存上一份可用配置。改路由、上游或插件参数时，只编辑 `apisix.yaml`，文件末尾保留独立的 `#END`。文件模式默认每秒检查修改时间，无需重启。
 2. 在独立测试环境可临时把 `blog-media` 的前缀改为 `/media-check/*`，确认原有有效图片地址从 `200` 变成网关 `404`；恢复配置后应回到 `200`。对照容器 ID、启动时间和重载日志，不以容器健康代替路由验证。

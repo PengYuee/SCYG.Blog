@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue
 import { ArrowPathIcon } from "@heroicons/vue/24/outline"
 import { useApiServices } from "@/request/api-services"
 import { ensureAnonymousSession, onAnonymousSessionChange } from "@/services/anonymous-ai-session"
-import { createAiRun, isTerminalRun, type AiRunController } from "@/services/ai-run"
+import { createAiRun, isRunAccessDenied, isTerminalRun, type AiRunController } from "@/services/ai-run"
 import { aiResultModels } from "@/services/ai-business"
 import { readTabState } from "@/services/ai-session-state"
 import { HttpRequestError } from "@/request/http-error"
@@ -12,6 +12,7 @@ import ArticleSection from "@/components/article/ArticleSection.vue"
 import AppModal from "@/components/shared/AppModal.vue"
 
 const props = defineProps<{ runId: string }>()
+defineEmits<{ restart: [] }>()
 const services = useApiServices()
 const api = services.ai
 const bootError = ref<unknown>(null)
@@ -30,6 +31,7 @@ let generation = 0
 let articleGeneration = 0
 let controller: AbortController | undefined
 const unsubscribe = onAnonymousSessionChange(() => {
+  confirmCancel.value = false
   generation += 1
   articleGeneration += 1
   controller?.abort()
@@ -42,6 +44,7 @@ const unsubscribe = onAnonymousSessionChange(() => {
   bootError.value = new Error("匿名身份已失效，不能使用新凭证访问原任务。")
 })
 watch(() => props.runId, async (runId) => {
+  confirmCancel.value = false
   const own = ++generation
   articleGeneration += 1
   controller?.abort()
@@ -70,7 +73,8 @@ watch(() => props.runId, async (runId) => {
   } catch (error) { if (own === generation) bootError.value = error }
 }, { immediate: true })
 onBeforeUnmount(() => { generation += 1; articleGeneration += 1; controller?.abort(); lifecycle?.stop(); unsubscribe() })
-const locked = computed(() => state.value === null || state.value.busy || state.value.now < state.value.waitUntil)
+const denied = computed(() => isRunAccessDenied(state.value?.error ?? bootError.value))
+const locked = computed(() => denied.value || state.value === null || state.value.busy || state.value.now < state.value.waitUntil)
 const ended = computed(() => state.value?.run != null && isTerminalRun(state.value.run))
 const canRefresh = computed(() => state.value !== null && !ended.value && Boolean(state.value.error || state.value.pendingOperation || (initialConnectionFinished.value && state.value.run === null)))
 const search = computed(() => {
@@ -78,7 +82,7 @@ const search = computed(() => {
   return run?.capability === "search" && run.result !== null ? aiResultModels.search.safeParse(run.result) : undefined
 })
 const working = computed(() => {
-  if (bootError.value) return false
+  if (denied.value || bootError.value) return false
   const current = state.value
   if (articleLoading.value || current?.busy) return true
   return !ended.value && !current?.error && !current?.pendingOperation
@@ -86,6 +90,7 @@ const working = computed(() => {
     && !(initialConnectionFinished.value && !current?.run)
 })
 const description = computed(() => {
+  if (denied.value) return "该搜索任务不可访问。"
   if (bootError.value) return "暂时无法读取搜索结果，请刷新页面重试。"
   if (state.value?.busy) return "正在取消搜索…"
   if (state.value?.pendingOperation) return "取消结果尚未确认，请重试。"
@@ -172,15 +177,18 @@ async function restoreCancelFocus(): Promise<void> {
           <p ref="resultHeading" class="search-result-note" tabindex="-1" role="status" aria-live="polite" data-testid="ai-search-status">
             <ArrowPathIcon v-if="working" class="search-result-spinner" aria-hidden="true" />{{ description }}
           </p>
-          <button v-if="state && !ended && !state.pendingOperation" ref="cancelTrigger" data-testid="cancel-public-search" type="button" class="search-result-action" :disabled="locked" @click="confirmCancel = true">取消搜索</button>
-          <button v-if="state?.pendingOperation" type="button" class="search-result-action" :disabled="locked" @click="lifecycle?.retryPending()">重试取消</button>
-          <button v-if="canRefresh" data-testid="retry-public-search" type="button" class="search-result-action" :disabled="locked" @click="refresh">{{ state?.pendingOperation ? "查询结果" : "重试搜索" }}</button>
-          <button v-if="articleError" data-testid="retry-search-articles" type="button" class="search-result-action" :disabled="articleLoading" @click="loadArticles(true)">重试文章</button>
+          <button v-if="denied" type="button" class="search-result-action" @click="$emit('restart')">开始新的搜索</button>
+          <template v-else>
+            <button v-if="state && !ended && !state.pendingOperation" ref="cancelTrigger" data-testid="cancel-public-search" type="button" class="search-result-action" :disabled="locked" @click="confirmCancel = true">取消搜索</button>
+            <button v-if="state?.pendingOperation" type="button" class="search-result-action" :disabled="locked" @click="lifecycle?.retryPending()">重试取消</button>
+            <button v-if="canRefresh" data-testid="retry-public-search" type="button" class="search-result-action" :disabled="locked" @click="refresh">{{ state?.pendingOperation ? "查询结果" : "重试搜索" }}</button>
+            <button v-if="articleError" data-testid="retry-search-articles" type="button" class="search-result-action" :disabled="articleLoading" @click="loadArticles(true)">重试文章</button>
+          </template>
         </div>
       </template>
       <template #empty />
     </ArticleSection>
-    <AppModal :open="confirmCancel" title="取消这次 AI 搜索？" description="取消后将停止后续处理，已经完成的工作无法撤回。" @close="confirmCancel = false" @closed="restoreCancelFocus">
+    <AppModal v-if="state && !denied" :open="confirmCancel" title="取消这次 AI 搜索？" description="取消后将停止后续处理，已经完成的工作无法撤回。" @close="confirmCancel = false" @closed="restoreCancelFocus">
       <template #footer>
         <button type="button" class="min-h-12 rounded-lg bg-surface-muted px-5 text-text-primary hover:bg-surface-hover" @click="confirmCancel = false">继续搜索</button>
         <button type="button" class="min-h-12 rounded-lg bg-error px-5 font-semibold text-canvas hover:opacity-90 disabled:opacity-50" :disabled="locked || ended" @click="cancel">确认取消任务</button>

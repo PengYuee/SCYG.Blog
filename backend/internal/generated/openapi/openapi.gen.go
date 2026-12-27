@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	BearerAuthScopes bearerAuthContextKey = "bearerAuth.Scopes"
+	SessionCookieScopes sessionCookieContextKey = "sessionCookie.Scopes"
 )
 
 // Defines values for AgentRunCapability.
@@ -163,21 +163,6 @@ func (e ArticleStatus) Valid() bool {
 	case Draft:
 		return true
 	case Published:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for LoginResponseTokenType.
-const (
-	Bearer LoginResponseTokenType = "Bearer"
-)
-
-// Valid indicates whether the value is a known member of the LoginResponseTokenType enum.
-func (e LoginResponseTokenType) Valid() bool {
-	switch e {
-	case Bearer:
 		return true
 	default:
 		return false
@@ -417,6 +402,9 @@ type Article struct {
 	// ArticleTypeID 资源正整数标识，示例 `1`。
 	ArticleTypeID PositiveID `json:"articleTypeId"`
 
+	// Author 原作者公开署名。资料不可用时使用占位昵称和空头像地址。
+	Author ArticleAuthor `json:"author"`
+
 	// Comment 评论次数，非负。
 	Comment int64 `json:"comment"`
 
@@ -455,6 +443,12 @@ type Article struct {
 
 	// Visited 访问次数，非负。
 	Visited int64 `json:"visited"`
+}
+
+// ArticleAuthor 原作者公开署名。资料不可用时使用占位昵称和空头像地址。
+type ArticleAuthor struct {
+	AvatarURL string `json:"avatarUrl"`
+	Nickname  string `json:"nickname"`
 }
 
 // ArticleCreate 创建文章的完整输入。
@@ -616,29 +610,35 @@ type ArticleTypePatch struct {
 	Name *string `json:"name,omitempty"`
 }
 
-// LoginRequest 用户名和密码登录凭据。
-type LoginRequest struct {
-	// Password 登录密码，不在错误响应中回显。
-	Password string `json:"password"`
+// AuthSession 当前用户在 Blog 的会话和权限。
+type AuthSession struct {
+	// AllPermissions 是否拥有本应用全部权限。
+	AllPermissions bool `json:"allPermissions"`
 
-	// Username 登录用户名。
-	Username string `json:"username"`
+	// Permissions 本应用的有效权限编码列表。
+	Permissions []string `json:"permissions"`
+
+	// SettingsURL IAM 个人设置页面地址。
+	SettingsURL string `json:"settingsUrl"`
+
+	// User 本站用户及 IAM 展示资料。
+	User AuthUser `json:"user"`
 }
 
-// LoginResponse 短期访问令牌。
-type LoginResponse struct {
-	// AccessToken 短期 Bearer 访问令牌。
-	AccessToken string `json:"accessToken"`
+// AuthUser 本站用户及 IAM 展示资料。
+type AuthUser struct {
+	AvatarURL string `json:"avatarUrl"`
 
-	// ExpiresAt 令牌过期时间。
-	ExpiresAt time.Time `json:"expiresAt"`
-
-	// TokenType 令牌类型：`Bearer` 表示 HTTP Bearer 认证。
-	TokenType LoginResponseTokenType `json:"tokenType"`
+	// ID Blog 本地用户标识。
+	ID       string `json:"id"`
+	Nickname string `json:"nickname"`
 }
 
-// LoginResponseTokenType 令牌类型：`Bearer` 表示 HTTP Bearer 认证。
-type LoginResponseTokenType string
+// LogoutResponse 浏览器继续 IAM 退出所需的导航信息，不表示本站会话已确认删除。
+type LogoutResponse struct {
+	// LogoutURL 浏览器继续完成 IAM 退出的地址。
+	LogoutURL string `json:"logoutUrl"`
+}
 
 // PageInfo 分页页码、每页数量和总量信息。
 type PageInfo struct {
@@ -805,6 +805,21 @@ type TagPatch struct {
 	Name *string `json:"name,omitempty"`
 }
 
+// TaxonomyOption defines model for TaxonomyOption.
+type TaxonomyOption struct {
+	// ID 资源正整数标识，示例 `1`。
+	ID   PositiveID `json:"id"`
+	Name string     `json:"name"`
+}
+
+// TaxonomyOptionList defines model for TaxonomyOptionList.
+type TaxonomyOptionList struct {
+	Items []TaxonomyOption `json:"items"`
+
+	// Page 分页页码、每页数量和总量信息。
+	Page PageInfo `json:"page"`
+}
+
 // Version 资源当前正整数版本，用于并发控制，示例 `1`。
 type Version = int64
 
@@ -822,6 +837,9 @@ type ArticleTypeFilter = PositiveID
 
 // ArticleTypeID 资源正整数标识，示例 `1`。
 type ArticleTypeID = PositiveID
+
+// ExpectedUser defines model for ExpectedUser.
+type ExpectedUser = string
 
 // IfMatch defines model for IfMatch.
 type IfMatch = string
@@ -841,6 +859,9 @@ type PublicPageSize = int32
 // PublicSearchFilter defines model for PublicSearchFilter.
 type PublicSearchFilter = string
 
+// RunExpectedUser defines model for RunExpectedUser.
+type RunExpectedUser = string
+
 // SearchFilter defines model for SearchFilter.
 type SearchFilter = string
 
@@ -858,6 +879,9 @@ type AgentError = Problem
 
 // AgentRateLimited 错误响应信封，描述请求失败原因。
 type AgentRateLimited = Problem
+
+// AuthUnavailable 错误响应信封，描述请求失败原因。
+type AuthUnavailable = Problem
 
 // BadRequest 错误响应信封，描述请求失败原因。
 type BadRequest = Problem
@@ -886,8 +910,14 @@ type Unauthorized = Problem
 // publicSearchBearerAuthContextKey is the context key for PublicSearchBearerAuth security scheme
 type publicSearchBearerAuthContextKey string
 
-// bearerAuthContextKey is the context key for bearerAuth security scheme
-type bearerAuthContextKey string
+// sessionCookieContextKey is the context key for sessionCookie security scheme
+type sessionCookieContextKey string
+
+// DeleteArticleImageParams defines parameters for DeleteArticleImage.
+type DeleteArticleImageParams struct {
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
+}
 
 // ListPublicArticleTypesParams defines parameters for ListPublicArticleTypes.
 type ListPublicArticleTypesParams struct {
@@ -925,10 +955,22 @@ type ListArticlesParams struct {
 // ListArticlesParamsSort defines parameters for ListArticles.
 type ListArticlesParamsSort string
 
+// LoginParams defines parameters for Login.
+type LoginParams struct {
+	// ReturnTo 登录后返回的本站页面路径。缺省或不安全时返回首页。
+	ReturnTo *string `form:"returnTo,omitempty" json:"returnTo,omitempty"`
+}
+
 // CreateManageArticleImageMultipartBody defines parameters for CreateManageArticleImage.
 type CreateManageArticleImageMultipartBody struct {
 	// File JPEG 或 PNG 图片二进制，最大 5 MiB；媒体类型和图像内容由服务端校验。
 	File openapi_types.File `json:"file"`
+}
+
+// CreateManageArticleImageParams defines parameters for CreateManageArticleImage.
+type CreateManageArticleImageParams struct {
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
 }
 
 // ListManageArticleTypesParams defines parameters for ListManageArticleTypes.
@@ -944,21 +986,42 @@ type ListManageArticleTypesParams struct {
 
 	// Q 按关键词筛选可搜索文本，例如 `Go`。
 	Q *SearchFilter `form:"q,omitempty" json:"q,omitempty"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
 }
 
 // ListManageArticleTypesParamsSort defines parameters for ListManageArticleTypes.
 type ListManageArticleTypesParamsSort string
 
+// CreateManageArticleTypeParams defines parameters for CreateManageArticleType.
+type CreateManageArticleTypeParams struct {
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
+}
+
 // DeleteManageArticleTypeParams defines parameters for DeleteManageArticleType.
 type DeleteManageArticleTypeParams struct {
 	// IfMatch 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
 	IfMatch IfMatch `json:"If-Match"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
+}
+
+// GetManageArticleTypeParams defines parameters for GetManageArticleType.
+type GetManageArticleTypeParams struct {
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
 }
 
 // PatchManageArticleTypeParams defines parameters for PatchManageArticleType.
 type PatchManageArticleTypeParams struct {
 	// IfMatch 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
 	IfMatch IfMatch `json:"If-Match"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
 }
 
 // ListManageArticlesParams defines parameters for ListManageArticles.
@@ -980,33 +1043,84 @@ type ListManageArticlesParams struct {
 
 	// Q 按关键词筛选可搜索文本，例如 `Go`。
 	Q *SearchFilter `form:"q,omitempty" json:"q,omitempty"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
 }
 
 // ListManageArticlesParamsSort defines parameters for ListManageArticles.
 type ListManageArticlesParamsSort string
 
+// CreateManageArticleParams defines parameters for CreateManageArticle.
+type CreateManageArticleParams struct {
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
+}
+
 // DeleteManageArticleParams defines parameters for DeleteManageArticle.
 type DeleteManageArticleParams struct {
 	// IfMatch 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
 	IfMatch IfMatch `json:"If-Match"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
+}
+
+// GetManageArticleParams defines parameters for GetManageArticle.
+type GetManageArticleParams struct {
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
 }
 
 // PatchManageArticleParams defines parameters for PatchManageArticle.
 type PatchManageArticleParams struct {
 	// IfMatch 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
 	IfMatch IfMatch `json:"If-Match"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
 }
 
 // ArchiveManageArticleParams defines parameters for ArchiveManageArticle.
 type ArchiveManageArticleParams struct {
 	// IfMatch 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
 	IfMatch IfMatch `json:"If-Match"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
 }
 
 // PublishManageArticleParams defines parameters for PublishManageArticle.
 type PublishManageArticleParams struct {
 	// IfMatch 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
 	IfMatch IfMatch `json:"If-Match"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
+}
+
+// ListArticleTypeOptionsParams defines parameters for ListArticleTypeOptions.
+type ListArticleTypeOptionsParams struct {
+	// Page 从 `1` 开始的页码，默认 `1`。
+	Page *Page `form:"page,omitempty" json:"page,omitempty"`
+
+	// PageSize 每页数量，默认 `20`，范围 `1` 至 `100`。
+	PageSize *PageSize `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
+}
+
+// ListTagOptionsParams defines parameters for ListTagOptions.
+type ListTagOptionsParams struct {
+	// Page 从 `1` 开始的页码，默认 `1`。
+	Page *Page `form:"page,omitempty" json:"page,omitempty"`
+
+	// PageSize 每页数量，默认 `20`，范围 `1` 至 `100`。
+	PageSize *PageSize `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
 }
 
 // ListManageTagsParams defines parameters for ListManageTags.
@@ -1022,21 +1136,42 @@ type ListManageTagsParams struct {
 
 	// Q 按关键词筛选可搜索文本，例如 `Go`。
 	Q *SearchFilter `form:"q,omitempty" json:"q,omitempty"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
 }
 
 // ListManageTagsParamsSort defines parameters for ListManageTags.
 type ListManageTagsParamsSort string
 
+// CreateManageTagParams defines parameters for CreateManageTag.
+type CreateManageTagParams struct {
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
+}
+
 // DeleteManageTagParams defines parameters for DeleteManageTag.
 type DeleteManageTagParams struct {
 	// IfMatch 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
 	IfMatch IfMatch `json:"If-Match"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
+}
+
+// GetManageTagParams defines parameters for GetManageTag.
+type GetManageTagParams struct {
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
 }
 
 // PatchManageTagParams defines parameters for PatchManageTag.
 type PatchManageTagParams struct {
 	// IfMatch 强实体标签，内容为当前正整数版本，必须原样提交，例如 `"1"`。
 	IfMatch IfMatch `json:"If-Match"`
+
+	// XExpectedUserID 本页已确认的本站用户 ID，须与会话主体一致。
+	XExpectedUserID ExpectedUser `json:"X-Expected-User-Id"`
 }
 
 // ListPublicTagsParams defines parameters for ListPublicTags.
@@ -1050,9 +1185,6 @@ type ListPublicTagsParams struct {
 	// Q 按名称筛选；服务端先去除首尾空白，再进行不区分大小写的包含匹配。
 	Q *PublicSearchFilter `form:"q,omitempty" json:"q,omitempty"`
 }
-
-// LoginJSONRequestBody defines body for Login for application/json ContentType.
-type LoginJSONRequestBody = LoginRequest
 
 // CreateManageArticleImageMultipartRequestBody defines body for CreateManageArticleImage for multipart/form-data ContentType.
 type CreateManageArticleImageMultipartRequestBody CreateManageArticleImageMultipartBody
@@ -1079,7 +1211,7 @@ type PatchManageTagJSONRequestBody = TagPatch
 type ServerInterface interface {
 	// 取消正文图片
 	// (DELETE /api/v1/article-images/{imageId})
-	DeleteArticleImage(c *gin.Context, imageID ArticleImageID)
+	DeleteArticleImage(c *gin.Context, imageID ArticleImageID, params DeleteArticleImageParams)
 	// 查询公开文章类型
 	// (GET /api/v1/article-types)
 	ListPublicArticleTypes(c *gin.Context, params ListPublicArticleTypesParams)
@@ -1092,24 +1224,33 @@ type ServerInterface interface {
 	// 获取已发布文章
 	// (GET /api/v1/articles/{articleId})
 	GetArticle(c *gin.Context, articleID ArticleID)
-	// 登录并获取访问令牌
-	// (POST /api/v1/auth/login)
-	Login(c *gin.Context)
+	// 处理 IAM 登录回调
+	// (GET /api/v1/auth/callback)
+	AuthCallback(c *gin.Context)
+	// 跳转到 IAM 登录
+	// (GET /api/v1/auth/login)
+	Login(c *gin.Context, params LoginParams)
+	// 结束本站会话并获取 IAM 退出地址
+	// (POST /api/v1/auth/logout)
+	Logout(c *gin.Context)
+	// 恢复当前 Blog 会话
+	// (GET /api/v1/auth/me)
+	GetSession(c *gin.Context)
 	// 管理端上传正文图片
 	// (POST /api/v1/manage/article-images)
-	CreateManageArticleImage(c *gin.Context)
+	CreateManageArticleImage(c *gin.Context, params CreateManageArticleImageParams)
 	// 管理端查询文章类型
 	// (GET /api/v1/manage/article-types)
 	ListManageArticleTypes(c *gin.Context, params ListManageArticleTypesParams)
 	// 管理端创建文章类型
 	// (POST /api/v1/manage/article-types)
-	CreateManageArticleType(c *gin.Context)
+	CreateManageArticleType(c *gin.Context, params CreateManageArticleTypeParams)
 	// 管理端删除文章类型
 	// (DELETE /api/v1/manage/article-types/{articleTypeId})
 	DeleteManageArticleType(c *gin.Context, articleTypeID ArticleTypeID, params DeleteManageArticleTypeParams)
 	// 管理端获取文章类型
 	// (GET /api/v1/manage/article-types/{articleTypeId})
-	GetManageArticleType(c *gin.Context, articleTypeID ArticleTypeID)
+	GetManageArticleType(c *gin.Context, articleTypeID ArticleTypeID, params GetManageArticleTypeParams)
 	// 管理端更新文章类型
 	// (PATCH /api/v1/manage/article-types/{articleTypeId})
 	PatchManageArticleType(c *gin.Context, articleTypeID ArticleTypeID, params PatchManageArticleTypeParams)
@@ -1118,13 +1259,13 @@ type ServerInterface interface {
 	ListManageArticles(c *gin.Context, params ListManageArticlesParams)
 	// 管理端创建文章
 	// (POST /api/v1/manage/articles)
-	CreateManageArticle(c *gin.Context)
+	CreateManageArticle(c *gin.Context, params CreateManageArticleParams)
 	// 管理端删除文章
 	// (DELETE /api/v1/manage/articles/{articleId})
 	DeleteManageArticle(c *gin.Context, articleID ArticleID, params DeleteManageArticleParams)
 	// 管理端获取文章
 	// (GET /api/v1/manage/articles/{articleId})
-	GetManageArticle(c *gin.Context, articleID ArticleID)
+	GetManageArticle(c *gin.Context, articleID ArticleID, params GetManageArticleParams)
 	// 管理端部分更新文章
 	// (PATCH /api/v1/manage/articles/{articleId})
 	PatchManageArticle(c *gin.Context, articleID ArticleID, params PatchManageArticleParams)
@@ -1134,18 +1275,24 @@ type ServerInterface interface {
 	// 管理端发布文章
 	// (POST /api/v1/manage/articles/{articleId}/publish)
 	PublishManageArticle(c *gin.Context, articleID ArticleID, params PublishManageArticleParams)
+	// 选择文章分类
+	// (GET /api/v1/manage/options/article-types)
+	ListArticleTypeOptions(c *gin.Context, params ListArticleTypeOptionsParams)
+	// 选择文章标签
+	// (GET /api/v1/manage/options/tags)
+	ListTagOptions(c *gin.Context, params ListTagOptionsParams)
 	// 管理端查询标签
 	// (GET /api/v1/manage/tags)
 	ListManageTags(c *gin.Context, params ListManageTagsParams)
 	// 管理端创建标签
 	// (POST /api/v1/manage/tags)
-	CreateManageTag(c *gin.Context)
+	CreateManageTag(c *gin.Context, params CreateManageTagParams)
 	// 管理端删除标签
 	// (DELETE /api/v1/manage/tags/{tagId})
 	DeleteManageTag(c *gin.Context, tagID TagID, params DeleteManageTagParams)
 	// 管理端获取标签
 	// (GET /api/v1/manage/tags/{tagId})
-	GetManageTag(c *gin.Context, tagID TagID)
+	GetManageTag(c *gin.Context, tagID TagID, params GetManageTagParams)
 	// 管理端更新标签
 	// (PATCH /api/v1/manage/tags/{tagId})
 	PatchManageTag(c *gin.Context, tagID TagID, params PatchManageTagParams)
@@ -1184,7 +1331,34 @@ func (siw *ServerInterfaceWrapper) DeleteArticleImage(c *gin.Context) {
 		return
 	}
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteArticleImageParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
 
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
@@ -1193,7 +1367,7 @@ func (siw *ServerInterfaceWrapper) DeleteArticleImage(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.DeleteArticleImage(c, imageID)
+	siw.Handler.DeleteArticleImage(c, imageID, params)
 }
 
 // ListPublicArticleTypes operation middleware
@@ -1356,8 +1530,8 @@ func (siw *ServerInterfaceWrapper) GetArticle(c *gin.Context) {
 	siw.Handler.GetArticle(c, articleID)
 }
 
-// Login operation middleware
-func (siw *ServerInterfaceWrapper) Login(c *gin.Context) {
+// AuthCallback operation middleware
+func (siw *ServerInterfaceWrapper) AuthCallback(c *gin.Context) {
 
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
@@ -1366,13 +1540,100 @@ func (siw *ServerInterfaceWrapper) Login(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.Login(c)
+	siw.Handler.AuthCallback(c)
+}
+
+// Login operation middleware
+func (siw *ServerInterfaceWrapper) Login(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LoginParams
+
+	// ------------- Optional query parameter "returnTo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "returnTo", c.Request.URL.Query(), &params.ReturnTo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter returnTo: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.Login(c, params)
+}
+
+// Logout operation middleware
+func (siw *ServerInterfaceWrapper) Logout(c *gin.Context) {
+
+	c.Set(string(SessionCookieScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.Logout(c)
+}
+
+// GetSession operation middleware
+func (siw *ServerInterfaceWrapper) GetSession(c *gin.Context) {
+
+	c.Set(string(SessionCookieScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetSession(c)
 }
 
 // CreateManageArticleImage operation middleware
 func (siw *ServerInterfaceWrapper) CreateManageArticleImage(c *gin.Context) {
 
-	c.Set(string(BearerAuthScopes), []string{})
+	var err error
+	_ = err
+
+	c.Set(string(SessionCookieScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateManageArticleImageParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
 
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
@@ -1381,7 +1642,7 @@ func (siw *ServerInterfaceWrapper) CreateManageArticleImage(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.CreateManageArticleImage(c)
+	siw.Handler.CreateManageArticleImage(c, params)
 }
 
 // ListManageArticleTypes operation middleware
@@ -1390,7 +1651,7 @@ func (siw *ServerInterfaceWrapper) ListManageArticleTypes(c *gin.Context) {
 	var err error
 	_ = err
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListManageArticleTypesParams
@@ -1427,6 +1688,30 @@ func (siw *ServerInterfaceWrapper) ListManageArticleTypes(c *gin.Context) {
 		return
 	}
 
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -1440,7 +1725,37 @@ func (siw *ServerInterfaceWrapper) ListManageArticleTypes(c *gin.Context) {
 // CreateManageArticleType operation middleware
 func (siw *ServerInterfaceWrapper) CreateManageArticleType(c *gin.Context) {
 
-	c.Set(string(BearerAuthScopes), []string{})
+	var err error
+	_ = err
+
+	c.Set(string(SessionCookieScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateManageArticleTypeParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
 
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
@@ -1449,7 +1764,7 @@ func (siw *ServerInterfaceWrapper) CreateManageArticleType(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.CreateManageArticleType(c)
+	siw.Handler.CreateManageArticleType(c, params)
 }
 
 // DeleteManageArticleType operation middleware
@@ -1467,7 +1782,7 @@ func (siw *ServerInterfaceWrapper) DeleteManageArticleType(c *gin.Context) {
 		return
 	}
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params DeleteManageArticleTypeParams
@@ -1496,6 +1811,28 @@ func (siw *ServerInterfaceWrapper) DeleteManageArticleType(c *gin.Context) {
 		return
 	}
 
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -1521,7 +1858,34 @@ func (siw *ServerInterfaceWrapper) GetManageArticleType(c *gin.Context) {
 		return
 	}
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetManageArticleTypeParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
 
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
@@ -1530,7 +1894,7 @@ func (siw *ServerInterfaceWrapper) GetManageArticleType(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.GetManageArticleType(c, articleTypeID)
+	siw.Handler.GetManageArticleType(c, articleTypeID, params)
 }
 
 // PatchManageArticleType operation middleware
@@ -1548,7 +1912,7 @@ func (siw *ServerInterfaceWrapper) PatchManageArticleType(c *gin.Context) {
 		return
 	}
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params PatchManageArticleTypeParams
@@ -1577,6 +1941,28 @@ func (siw *ServerInterfaceWrapper) PatchManageArticleType(c *gin.Context) {
 		return
 	}
 
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -1593,7 +1979,7 @@ func (siw *ServerInterfaceWrapper) ListManageArticles(c *gin.Context) {
 	var err error
 	_ = err
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListManageArticlesParams
@@ -1646,6 +2032,30 @@ func (siw *ServerInterfaceWrapper) ListManageArticles(c *gin.Context) {
 		return
 	}
 
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -1659,7 +2069,37 @@ func (siw *ServerInterfaceWrapper) ListManageArticles(c *gin.Context) {
 // CreateManageArticle operation middleware
 func (siw *ServerInterfaceWrapper) CreateManageArticle(c *gin.Context) {
 
-	c.Set(string(BearerAuthScopes), []string{})
+	var err error
+	_ = err
+
+	c.Set(string(SessionCookieScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateManageArticleParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
 
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
@@ -1668,7 +2108,7 @@ func (siw *ServerInterfaceWrapper) CreateManageArticle(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.CreateManageArticle(c)
+	siw.Handler.CreateManageArticle(c, params)
 }
 
 // DeleteManageArticle operation middleware
@@ -1686,7 +2126,7 @@ func (siw *ServerInterfaceWrapper) DeleteManageArticle(c *gin.Context) {
 		return
 	}
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params DeleteManageArticleParams
@@ -1715,6 +2155,28 @@ func (siw *ServerInterfaceWrapper) DeleteManageArticle(c *gin.Context) {
 		return
 	}
 
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -1740,7 +2202,34 @@ func (siw *ServerInterfaceWrapper) GetManageArticle(c *gin.Context) {
 		return
 	}
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetManageArticleParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
 
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
@@ -1749,7 +2238,7 @@ func (siw *ServerInterfaceWrapper) GetManageArticle(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.GetManageArticle(c, articleID)
+	siw.Handler.GetManageArticle(c, articleID, params)
 }
 
 // PatchManageArticle operation middleware
@@ -1767,7 +2256,7 @@ func (siw *ServerInterfaceWrapper) PatchManageArticle(c *gin.Context) {
 		return
 	}
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params PatchManageArticleParams
@@ -1796,6 +2285,28 @@ func (siw *ServerInterfaceWrapper) PatchManageArticle(c *gin.Context) {
 		return
 	}
 
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -1821,7 +2332,7 @@ func (siw *ServerInterfaceWrapper) ArchiveManageArticle(c *gin.Context) {
 		return
 	}
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ArchiveManageArticleParams
@@ -1850,6 +2361,28 @@ func (siw *ServerInterfaceWrapper) ArchiveManageArticle(c *gin.Context) {
 		return
 	}
 
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -1875,7 +2408,7 @@ func (siw *ServerInterfaceWrapper) PublishManageArticle(c *gin.Context) {
 		return
 	}
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params PublishManageArticleParams
@@ -1904,6 +2437,28 @@ func (siw *ServerInterfaceWrapper) PublishManageArticle(c *gin.Context) {
 		return
 	}
 
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -1914,13 +2469,135 @@ func (siw *ServerInterfaceWrapper) PublishManageArticle(c *gin.Context) {
 	siw.Handler.PublishManageArticle(c, articleID, params)
 }
 
+// ListArticleTypeOptions operation middleware
+func (siw *ServerInterfaceWrapper) ListArticleTypeOptions(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	c.Set(string(SessionCookieScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListArticleTypeOptionsParams
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", c.Request.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter page: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "pageSize" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pageSize", c.Request.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter pageSize: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListArticleTypeOptions(c, params)
+}
+
+// ListTagOptions operation middleware
+func (siw *ServerInterfaceWrapper) ListTagOptions(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	c.Set(string(SessionCookieScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTagOptionsParams
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", c.Request.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter page: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "pageSize" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pageSize", c.Request.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter pageSize: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListTagOptions(c, params)
+}
+
 // ListManageTags operation middleware
 func (siw *ServerInterfaceWrapper) ListManageTags(c *gin.Context) {
 
 	var err error
 	_ = err
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListManageTagsParams
@@ -1957,6 +2634,30 @@ func (siw *ServerInterfaceWrapper) ListManageTags(c *gin.Context) {
 		return
 	}
 
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -1970,7 +2671,37 @@ func (siw *ServerInterfaceWrapper) ListManageTags(c *gin.Context) {
 // CreateManageTag operation middleware
 func (siw *ServerInterfaceWrapper) CreateManageTag(c *gin.Context) {
 
-	c.Set(string(BearerAuthScopes), []string{})
+	var err error
+	_ = err
+
+	c.Set(string(SessionCookieScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateManageTagParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
 
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
@@ -1979,7 +2710,7 @@ func (siw *ServerInterfaceWrapper) CreateManageTag(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.CreateManageTag(c)
+	siw.Handler.CreateManageTag(c, params)
 }
 
 // DeleteManageTag operation middleware
@@ -1997,7 +2728,7 @@ func (siw *ServerInterfaceWrapper) DeleteManageTag(c *gin.Context) {
 		return
 	}
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params DeleteManageTagParams
@@ -2026,6 +2757,28 @@ func (siw *ServerInterfaceWrapper) DeleteManageTag(c *gin.Context) {
 		return
 	}
 
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -2051,7 +2804,34 @@ func (siw *ServerInterfaceWrapper) GetManageTag(c *gin.Context) {
 		return
 	}
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetManageTagParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
+		return
+	}
 
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
@@ -2060,7 +2840,7 @@ func (siw *ServerInterfaceWrapper) GetManageTag(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.GetManageTag(c, tagID)
+	siw.Handler.GetManageTag(c, tagID, params)
 }
 
 // PatchManageTag operation middleware
@@ -2078,7 +2858,7 @@ func (siw *ServerInterfaceWrapper) PatchManageTag(c *gin.Context) {
 		return
 	}
 
-	c.Set(string(BearerAuthScopes), []string{})
+	c.Set(string(SessionCookieScopes), []string{})
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params PatchManageTagParams
@@ -2104,6 +2884,28 @@ func (siw *ServerInterfaceWrapper) PatchManageTag(c *gin.Context) {
 
 	} else {
 		siw.ErrorHandler(c, fmt.Errorf("Header parameter If-Match is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Required header parameter "X-Expected-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Expected-User-Id")]; found {
+		var XExpectedUserID ExpectedUser
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-Expected-User-Id, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Expected-User-Id", valueList[0], &XExpectedUserID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-Expected-User-Id: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XExpectedUserID = XExpectedUserID
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-Expected-User-Id is required, but not found"), http.StatusBadRequest)
 		return
 	}
 
@@ -2242,7 +3044,10 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/api/v1/article-types/:articleTypeId", wrapper.GetPublicArticleType)
 	router.GET(options.BaseURL+"/api/v1/articles", wrapper.ListArticles)
 	router.GET(options.BaseURL+"/api/v1/articles/:articleId", wrapper.GetArticle)
-	router.POST(options.BaseURL+"/api/v1/auth/login", wrapper.Login)
+	router.GET(options.BaseURL+"/api/v1/auth/callback", wrapper.AuthCallback)
+	router.GET(options.BaseURL+"/api/v1/auth/login", wrapper.Login)
+	router.POST(options.BaseURL+"/api/v1/auth/logout", wrapper.Logout)
+	router.GET(options.BaseURL+"/api/v1/auth/me", wrapper.GetSession)
 	router.POST(options.BaseURL+"/api/v1/manage/article-images", wrapper.CreateManageArticleImage)
 	router.GET(options.BaseURL+"/api/v1/manage/article-types", wrapper.ListManageArticleTypes)
 	router.POST(options.BaseURL+"/api/v1/manage/article-types", wrapper.CreateManageArticleType)
@@ -2256,6 +3061,8 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.PATCH(options.BaseURL+"/api/v1/manage/articles/:articleId", wrapper.PatchManageArticle)
 	router.POST(options.BaseURL+"/api/v1/manage/articles/:articleId/archive", wrapper.ArchiveManageArticle)
 	router.POST(options.BaseURL+"/api/v1/manage/articles/:articleId/publish", wrapper.PublishManageArticle)
+	router.GET(options.BaseURL+"/api/v1/manage/options/article-types", wrapper.ListArticleTypeOptions)
+	router.GET(options.BaseURL+"/api/v1/manage/options/tags", wrapper.ListTagOptions)
 	router.GET(options.BaseURL+"/api/v1/manage/tags", wrapper.ListManageTags)
 	router.POST(options.BaseURL+"/api/v1/manage/tags", wrapper.CreateManageTag)
 	router.DELETE(options.BaseURL+"/api/v1/manage/tags/:tagId", wrapper.DeleteManageTag)
@@ -2277,6 +3084,8 @@ type AgentRateLimitedApplicationProblemPlusJSONResponse struct {
 	Headers AgentRateLimitedResponseHeaders
 }
 
+type AuthUnavailableApplicationProblemPlusJSONResponse Problem
+
 type BadRequestApplicationProblemPlusJSONResponse Problem
 
 type ConflictApplicationProblemPlusJSONResponse Problem
@@ -2295,6 +3104,7 @@ type UnauthorizedApplicationProblemPlusJSONResponse Problem
 
 type DeleteArticleImageRequestObject struct {
 	ImageID ArticleImageID `json:"imageId"`
+	Params  DeleteArticleImageParams
 }
 
 type DeleteArticleImageResponseObject interface {
@@ -2401,6 +3211,22 @@ func (response DeleteArticleImage500ApplicationProblemPlusJSONResponse) VisitDel
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteArticleImage503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteArticleImage503ApplicationProblemPlusJSONResponse) VisitDeleteArticleImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2637,26 +3463,127 @@ func (response GetArticle500ApplicationProblemPlusJSONResponse) VisitGetArticleR
 	return err
 }
 
+type AuthCallbackRequestObject struct {
+}
+
+type AuthCallbackResponseObject interface {
+	VisitAuthCallbackResponse(w http.ResponseWriter) error
+}
+
+type AuthCallback303ResponseHeaders struct {
+	Location string
+}
+
+type AuthCallback303Response struct {
+	Headers AuthCallback303ResponseHeaders
+}
+
+func (response AuthCallback303Response) VisitAuthCallbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Location", fmt.Sprint(response.Headers.Location))
+	w.WriteHeader(303)
+	return nil
+}
+
+type AuthCallback400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response AuthCallback400ApplicationProblemPlusJSONResponse) VisitAuthCallbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AuthCallback401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response AuthCallback401ApplicationProblemPlusJSONResponse) VisitAuthCallbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AuthCallback403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response AuthCallback403ApplicationProblemPlusJSONResponse) VisitAuthCallbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AuthCallback500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response AuthCallback500ApplicationProblemPlusJSONResponse) VisitAuthCallbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AuthCallback503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response AuthCallback503ApplicationProblemPlusJSONResponse) VisitAuthCallbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type LoginRequestObject struct {
-	Body *LoginJSONRequestBody
+	Params LoginParams
 }
 
 type LoginResponseObject interface {
 	VisitLoginResponse(w http.ResponseWriter) error
 }
 
-type Login200JSONResponse LoginResponse
+type Login303ResponseHeaders struct {
+	Location string
+}
 
-func (response Login200JSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+type Login303Response struct {
+	Headers Login303ResponseHeaders
+}
 
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
+func (response Login303Response) VisitLoginResponse(w http.ResponseWriter) error {
+	w.Header().Set("Location", fmt.Sprint(response.Headers.Location))
+	w.WriteHeader(303)
+	return nil
 }
 
 type Login400ApplicationProblemPlusJSONResponse struct {
@@ -2671,22 +3598,6 @@ func (response Login400ApplicationProblemPlusJSONResponse) VisitLoginResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type Login401ApplicationProblemPlusJSONResponse struct {
-	UnauthorizedApplicationProblemPlusJSONResponse
-}
-
-func (response Login401ApplicationProblemPlusJSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(401)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2707,8 +3618,207 @@ func (response Login500ApplicationProblemPlusJSONResponse) VisitLoginResponse(w 
 	return err
 }
 
+type Login503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response Login503ApplicationProblemPlusJSONResponse) VisitLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LogoutRequestObject struct {
+}
+
+type LogoutResponseObject interface {
+	VisitLogoutResponse(w http.ResponseWriter) error
+}
+
+type Logout200JSONResponse LogoutResponse
+
+func (response Logout200JSONResponse) VisitLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Logout401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response Logout401ApplicationProblemPlusJSONResponse) VisitLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Logout403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response Logout403ApplicationProblemPlusJSONResponse) VisitLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Logout500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response Logout500ApplicationProblemPlusJSONResponse) VisitLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Logout503JSONResponse LogoutResponse
+
+func (response Logout503JSONResponse) VisitLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type Logout503ApplicationProblemPlusJSONResponse Problem
+
+func (response Logout503ApplicationProblemPlusJSONResponse) VisitLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSessionRequestObject struct {
+}
+
+type GetSessionResponseObject interface {
+	VisitGetSessionResponse(w http.ResponseWriter) error
+}
+
+type GetSession200JSONResponse AuthSession
+
+func (response GetSession200JSONResponse) VisitGetSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSession401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetSession401ApplicationProblemPlusJSONResponse) VisitGetSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSession403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetSession403ApplicationProblemPlusJSONResponse) VisitGetSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSession500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response GetSession500ApplicationProblemPlusJSONResponse) VisitGetSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSession503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response GetSession503ApplicationProblemPlusJSONResponse) VisitGetSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateManageArticleImageRequestObject struct {
-	Body *multipart.Reader
+	Params CreateManageArticleImageParams
+	Body   *multipart.Reader
 }
 
 type CreateManageArticleImageResponseObject interface {
@@ -2817,6 +3927,22 @@ func (response CreateManageArticleImage500ApplicationProblemPlusJSONResponse) Vi
 	return err
 }
 
+type CreateManageArticleImage503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CreateManageArticleImage503ApplicationProblemPlusJSONResponse) VisitCreateManageArticleImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListManageArticleTypesRequestObject struct {
 	Params ListManageArticleTypesParams
 }
@@ -2903,8 +4029,25 @@ func (response ListManageArticleTypes500ApplicationProblemPlusJSONResponse) Visi
 	return err
 }
 
+type ListManageArticleTypes503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ListManageArticleTypes503ApplicationProblemPlusJSONResponse) VisitListManageArticleTypesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateManageArticleTypeRequestObject struct {
-	Body *CreateManageArticleTypeJSONRequestBody
+	Params CreateManageArticleTypeParams
+	Body   *CreateManageArticleTypeJSONRequestBody
 }
 
 type CreateManageArticleTypeResponseObject interface {
@@ -3011,6 +4154,22 @@ func (response CreateManageArticleType500ApplicationProblemPlusJSONResponse) Vis
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateManageArticleType503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CreateManageArticleType503ApplicationProblemPlusJSONResponse) VisitCreateManageArticleTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -3144,8 +4303,25 @@ func (response DeleteManageArticleType500ApplicationProblemPlusJSONResponse) Vis
 	return err
 }
 
+type DeleteManageArticleType503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteManageArticleType503ApplicationProblemPlusJSONResponse) VisitDeleteManageArticleTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetManageArticleTypeRequestObject struct {
 	ArticleTypeID ArticleTypeID `json:"articleTypeId"`
+	Params        GetManageArticleTypeParams
 }
 
 type GetManageArticleTypeResponseObject interface {
@@ -3234,6 +4410,22 @@ func (response GetManageArticleType500ApplicationProblemPlusJSONResponse) VisitG
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetManageArticleType503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response GetManageArticleType503ApplicationProblemPlusJSONResponse) VisitGetManageArticleTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -3398,6 +4590,22 @@ func (response PatchManageArticleType500ApplicationProblemPlusJSONResponse) Visi
 	return err
 }
 
+type PatchManageArticleType503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response PatchManageArticleType503ApplicationProblemPlusJSONResponse) VisitPatchManageArticleTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListManageArticlesRequestObject struct {
 	Params ListManageArticlesParams
 }
@@ -3468,8 +4676,25 @@ func (response ListManageArticles500ApplicationProblemPlusJSONResponse) VisitLis
 	return err
 }
 
+type ListManageArticles503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ListManageArticles503ApplicationProblemPlusJSONResponse) VisitListManageArticlesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateManageArticleRequestObject struct {
-	Body *CreateManageArticleJSONRequestBody
+	Params CreateManageArticleParams
+	Body   *CreateManageArticleJSONRequestBody
 }
 
 type CreateManageArticleResponseObject interface {
@@ -3596,6 +4821,22 @@ func (response CreateManageArticle500ApplicationProblemPlusJSONResponse) VisitCr
 	return err
 }
 
+type CreateManageArticle503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CreateManageArticle503ApplicationProblemPlusJSONResponse) VisitCreateManageArticleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteManageArticleRequestObject struct {
 	ArticleID ArticleID `json:"articleId"`
 	Params    DeleteManageArticleParams
@@ -3661,6 +4902,22 @@ func (response DeleteManageArticle404ApplicationProblemPlusJSONResponse) VisitDe
 	return err
 }
 
+type DeleteManageArticle409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteManageArticle409ApplicationProblemPlusJSONResponse) VisitDeleteManageArticleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteManageArticle412ApplicationProblemPlusJSONResponse struct {
 	PreconditionFailedApplicationProblemPlusJSONResponse
 }
@@ -3709,8 +4966,25 @@ func (response DeleteManageArticle500ApplicationProblemPlusJSONResponse) VisitDe
 	return err
 }
 
+type DeleteManageArticle503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteManageArticle503ApplicationProblemPlusJSONResponse) VisitDeleteManageArticleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetManageArticleRequestObject struct {
 	ArticleID ArticleID `json:"articleId"`
+	Params    GetManageArticleParams
 }
 
 type GetManageArticleResponseObject interface {
@@ -3799,6 +5073,22 @@ func (response GetManageArticle500ApplicationProblemPlusJSONResponse) VisitGetMa
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetManageArticle503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response GetManageArticle503ApplicationProblemPlusJSONResponse) VisitGetManageArticleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -3963,6 +5253,22 @@ func (response PatchManageArticle500ApplicationProblemPlusJSONResponse) VisitPat
 	return err
 }
 
+type PatchManageArticle503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response PatchManageArticle503ApplicationProblemPlusJSONResponse) VisitPatchManageArticleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ArchiveManageArticleRequestObject struct {
 	ArticleID ArticleID `json:"articleId"`
 	Params    ArchiveManageArticleParams
@@ -4042,6 +5348,22 @@ func (response ArchiveManageArticle404ApplicationProblemPlusJSONResponse) VisitA
 	return err
 }
 
+type ArchiveManageArticle409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ArchiveManageArticle409ApplicationProblemPlusJSONResponse) VisitArchiveManageArticleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ArchiveManageArticle412ApplicationProblemPlusJSONResponse struct {
 	PreconditionFailedApplicationProblemPlusJSONResponse
 }
@@ -4086,6 +5408,22 @@ func (response ArchiveManageArticle500ApplicationProblemPlusJSONResponse) VisitA
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ArchiveManageArticle503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ArchiveManageArticle503ApplicationProblemPlusJSONResponse) VisitArchiveManageArticleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4169,6 +5507,22 @@ func (response PublishManageArticle404ApplicationProblemPlusJSONResponse) VisitP
 	return err
 }
 
+type PublishManageArticle409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response PublishManageArticle409ApplicationProblemPlusJSONResponse) VisitPublishManageArticleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PublishManageArticle412ApplicationProblemPlusJSONResponse struct {
 	PreconditionFailedApplicationProblemPlusJSONResponse
 }
@@ -4213,6 +5567,226 @@ func (response PublishManageArticle500ApplicationProblemPlusJSONResponse) VisitP
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PublishManageArticle503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response PublishManageArticle503ApplicationProblemPlusJSONResponse) VisitPublishManageArticleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListArticleTypeOptionsRequestObject struct {
+	Params ListArticleTypeOptionsParams
+}
+
+type ListArticleTypeOptionsResponseObject interface {
+	VisitListArticleTypeOptionsResponse(w http.ResponseWriter) error
+}
+
+type ListArticleTypeOptions200JSONResponse TaxonomyOptionList
+
+func (response ListArticleTypeOptions200JSONResponse) VisitListArticleTypeOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListArticleTypeOptions400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListArticleTypeOptions400ApplicationProblemPlusJSONResponse) VisitListArticleTypeOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListArticleTypeOptions401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListArticleTypeOptions401ApplicationProblemPlusJSONResponse) VisitListArticleTypeOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListArticleTypeOptions403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ListArticleTypeOptions403ApplicationProblemPlusJSONResponse) VisitListArticleTypeOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListArticleTypeOptions500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response ListArticleTypeOptions500ApplicationProblemPlusJSONResponse) VisitListArticleTypeOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListArticleTypeOptions503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ListArticleTypeOptions503ApplicationProblemPlusJSONResponse) VisitListArticleTypeOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTagOptionsRequestObject struct {
+	Params ListTagOptionsParams
+}
+
+type ListTagOptionsResponseObject interface {
+	VisitListTagOptionsResponse(w http.ResponseWriter) error
+}
+
+type ListTagOptions200JSONResponse TaxonomyOptionList
+
+func (response ListTagOptions200JSONResponse) VisitListTagOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTagOptions400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListTagOptions400ApplicationProblemPlusJSONResponse) VisitListTagOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTagOptions401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ListTagOptions401ApplicationProblemPlusJSONResponse) VisitListTagOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTagOptions403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ListTagOptions403ApplicationProblemPlusJSONResponse) VisitListTagOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTagOptions500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response ListTagOptions500ApplicationProblemPlusJSONResponse) VisitListTagOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTagOptions503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ListTagOptions503ApplicationProblemPlusJSONResponse) VisitListTagOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4303,8 +5877,25 @@ func (response ListManageTags500ApplicationProblemPlusJSONResponse) VisitListMan
 	return err
 }
 
+type ListManageTags503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ListManageTags503ApplicationProblemPlusJSONResponse) VisitListManageTagsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateManageTagRequestObject struct {
-	Body *CreateManageTagJSONRequestBody
+	Params CreateManageTagParams
+	Body   *CreateManageTagJSONRequestBody
 }
 
 type CreateManageTagResponseObject interface {
@@ -4411,6 +6002,22 @@ func (response CreateManageTag500ApplicationProblemPlusJSONResponse) VisitCreate
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateManageTag503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CreateManageTag503ApplicationProblemPlusJSONResponse) VisitCreateManageTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4544,8 +6151,25 @@ func (response DeleteManageTag500ApplicationProblemPlusJSONResponse) VisitDelete
 	return err
 }
 
+type DeleteManageTag503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteManageTag503ApplicationProblemPlusJSONResponse) VisitDeleteManageTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetManageTagRequestObject struct {
-	TagID TagID `json:"tagId"`
+	TagID  TagID `json:"tagId"`
+	Params GetManageTagParams
 }
 
 type GetManageTagResponseObject interface {
@@ -4634,6 +6258,22 @@ func (response GetManageTag500ApplicationProblemPlusJSONResponse) VisitGetManage
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetManageTag503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response GetManageTag503ApplicationProblemPlusJSONResponse) VisitGetManageTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4794,6 +6434,22 @@ func (response PatchManageTag500ApplicationProblemPlusJSONResponse) VisitPatchMa
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchManageTag503ApplicationProblemPlusJSONResponse struct {
+	AuthUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response PatchManageTag503ApplicationProblemPlusJSONResponse) VisitPatchManageTagResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5033,9 +6689,18 @@ type StrictServerInterface interface {
 	// 获取已发布文章
 	// (GET /api/v1/articles/{articleId})
 	GetArticle(ctx context.Context, request GetArticleRequestObject) (GetArticleResponseObject, error)
-	// 登录并获取访问令牌
-	// (POST /api/v1/auth/login)
+	// 处理 IAM 登录回调
+	// (GET /api/v1/auth/callback)
+	AuthCallback(ctx context.Context, request AuthCallbackRequestObject) (AuthCallbackResponseObject, error)
+	// 跳转到 IAM 登录
+	// (GET /api/v1/auth/login)
 	Login(ctx context.Context, request LoginRequestObject) (LoginResponseObject, error)
+	// 结束本站会话并获取 IAM 退出地址
+	// (POST /api/v1/auth/logout)
+	Logout(ctx context.Context, request LogoutRequestObject) (LogoutResponseObject, error)
+	// 恢复当前 Blog 会话
+	// (GET /api/v1/auth/me)
+	GetSession(ctx context.Context, request GetSessionRequestObject) (GetSessionResponseObject, error)
 	// 管理端上传正文图片
 	// (POST /api/v1/manage/article-images)
 	CreateManageArticleImage(ctx context.Context, request CreateManageArticleImageRequestObject) (CreateManageArticleImageResponseObject, error)
@@ -5075,6 +6740,12 @@ type StrictServerInterface interface {
 	// 管理端发布文章
 	// (POST /api/v1/manage/articles/{articleId}/publish)
 	PublishManageArticle(ctx context.Context, request PublishManageArticleRequestObject) (PublishManageArticleResponseObject, error)
+	// 选择文章分类
+	// (GET /api/v1/manage/options/article-types)
+	ListArticleTypeOptions(ctx context.Context, request ListArticleTypeOptionsRequestObject) (ListArticleTypeOptionsResponseObject, error)
+	// 选择文章标签
+	// (GET /api/v1/manage/options/tags)
+	ListTagOptions(ctx context.Context, request ListTagOptionsRequestObject) (ListTagOptionsResponseObject, error)
 	// 管理端查询标签
 	// (GET /api/v1/manage/tags)
 	ListManageTags(ctx context.Context, request ListManageTagsRequestObject) (ListManageTagsResponseObject, error)
@@ -5159,10 +6830,11 @@ type strictHandler struct {
 }
 
 // DeleteArticleImage operation middleware
-func (sh *strictHandler) DeleteArticleImage(ctx *gin.Context, imageID ArticleImageID) {
+func (sh *strictHandler) DeleteArticleImage(ctx *gin.Context, imageID ArticleImageID, params DeleteArticleImageParams) {
 	var request DeleteArticleImageRequestObject
 
 	request.ImageID = imageID
+	request.Params = params
 
 	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
 		return sh.ssi.DeleteArticleImage(ctx, request.(DeleteArticleImageRequestObject))
@@ -5288,16 +6960,35 @@ func (sh *strictHandler) GetArticle(ctx *gin.Context, articleID ArticleID) {
 	}
 }
 
+// AuthCallback operation middleware
+func (sh *strictHandler) AuthCallback(ctx *gin.Context) {
+	var request AuthCallbackRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.AuthCallback(ctx, request.(AuthCallbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AuthCallback")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(AuthCallbackResponseObject); ok {
+		if err := validResponse.VisitAuthCallbackResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // Login operation middleware
-func (sh *strictHandler) Login(ctx *gin.Context) {
+func (sh *strictHandler) Login(ctx *gin.Context, params LoginParams) {
 	var request LoginRequestObject
 
-	var body LoginJSONRequestBody
-	if err := ctx.ShouldBindJSON(&body); err != nil {
-		sh.options.RequestErrorHandlerFunc(ctx, err)
-		return
-	}
-	request.Body = &body
+	request.Params = params
 
 	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
 		return sh.ssi.Login(ctx, request.(LoginRequestObject))
@@ -5319,9 +7010,59 @@ func (sh *strictHandler) Login(ctx *gin.Context) {
 	}
 }
 
+// Logout operation middleware
+func (sh *strictHandler) Logout(ctx *gin.Context) {
+	var request LogoutRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.Logout(ctx, request.(LogoutRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "Logout")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(LogoutResponseObject); ok {
+		if err := validResponse.VisitLogoutResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSession operation middleware
+func (sh *strictHandler) GetSession(ctx *gin.Context) {
+	var request GetSessionRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetSession(ctx, request.(GetSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSession")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetSessionResponseObject); ok {
+		if err := validResponse.VisitGetSessionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CreateManageArticleImage operation middleware
-func (sh *strictHandler) CreateManageArticleImage(ctx *gin.Context) {
+func (sh *strictHandler) CreateManageArticleImage(ctx *gin.Context, params CreateManageArticleImageParams) {
 	var request CreateManageArticleImageRequestObject
+
+	request.Params = params
 
 	if reader, err := ctx.Request.MultipartReader(); err != nil {
 		sh.options.RequestErrorHandlerFunc(ctx, err)
@@ -5377,8 +7118,10 @@ func (sh *strictHandler) ListManageArticleTypes(ctx *gin.Context, params ListMan
 }
 
 // CreateManageArticleType operation middleware
-func (sh *strictHandler) CreateManageArticleType(ctx *gin.Context) {
+func (sh *strictHandler) CreateManageArticleType(ctx *gin.Context, params CreateManageArticleTypeParams) {
 	var request CreateManageArticleTypeRequestObject
+
+	request.Params = params
 
 	var body CreateManageArticleTypeJSONRequestBody
 	if err := ctx.ShouldBindJSON(&body); err != nil {
@@ -5435,10 +7178,11 @@ func (sh *strictHandler) DeleteManageArticleType(ctx *gin.Context, articleTypeID
 }
 
 // GetManageArticleType operation middleware
-func (sh *strictHandler) GetManageArticleType(ctx *gin.Context, articleTypeID ArticleTypeID) {
+func (sh *strictHandler) GetManageArticleType(ctx *gin.Context, articleTypeID ArticleTypeID, params GetManageArticleTypeParams) {
 	var request GetManageArticleTypeRequestObject
 
 	request.ArticleTypeID = articleTypeID
+	request.Params = params
 
 	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
 		return sh.ssi.GetManageArticleType(ctx, request.(GetManageArticleTypeRequestObject))
@@ -5521,8 +7265,10 @@ func (sh *strictHandler) ListManageArticles(ctx *gin.Context, params ListManageA
 }
 
 // CreateManageArticle operation middleware
-func (sh *strictHandler) CreateManageArticle(ctx *gin.Context) {
+func (sh *strictHandler) CreateManageArticle(ctx *gin.Context, params CreateManageArticleParams) {
 	var request CreateManageArticleRequestObject
+
+	request.Params = params
 
 	var body CreateManageArticleJSONRequestBody
 	if err := ctx.ShouldBindJSON(&body); err != nil {
@@ -5579,10 +7325,11 @@ func (sh *strictHandler) DeleteManageArticle(ctx *gin.Context, articleID Article
 }
 
 // GetManageArticle operation middleware
-func (sh *strictHandler) GetManageArticle(ctx *gin.Context, articleID ArticleID) {
+func (sh *strictHandler) GetManageArticle(ctx *gin.Context, articleID ArticleID, params GetManageArticleParams) {
 	var request GetManageArticleRequestObject
 
 	request.ArticleID = articleID
+	request.Params = params
 
 	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
 		return sh.ssi.GetManageArticle(ctx, request.(GetManageArticleRequestObject))
@@ -5692,6 +7439,58 @@ func (sh *strictHandler) PublishManageArticle(ctx *gin.Context, articleID Articl
 	}
 }
 
+// ListArticleTypeOptions operation middleware
+func (sh *strictHandler) ListArticleTypeOptions(ctx *gin.Context, params ListArticleTypeOptionsParams) {
+	var request ListArticleTypeOptionsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListArticleTypeOptions(ctx, request.(ListArticleTypeOptionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListArticleTypeOptions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListArticleTypeOptionsResponseObject); ok {
+		if err := validResponse.VisitListArticleTypeOptionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTagOptions operation middleware
+func (sh *strictHandler) ListTagOptions(ctx *gin.Context, params ListTagOptionsParams) {
+	var request ListTagOptionsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTagOptions(ctx, request.(ListTagOptionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTagOptions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListTagOptionsResponseObject); ok {
+		if err := validResponse.VisitListTagOptionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListManageTags operation middleware
 func (sh *strictHandler) ListManageTags(ctx *gin.Context, params ListManageTagsParams) {
 	var request ListManageTagsRequestObject
@@ -5719,8 +7518,10 @@ func (sh *strictHandler) ListManageTags(ctx *gin.Context, params ListManageTagsP
 }
 
 // CreateManageTag operation middleware
-func (sh *strictHandler) CreateManageTag(ctx *gin.Context) {
+func (sh *strictHandler) CreateManageTag(ctx *gin.Context, params CreateManageTagParams) {
 	var request CreateManageTagRequestObject
+
+	request.Params = params
 
 	var body CreateManageTagJSONRequestBody
 	if err := ctx.ShouldBindJSON(&body); err != nil {
@@ -5777,10 +7578,11 @@ func (sh *strictHandler) DeleteManageTag(ctx *gin.Context, tagID TagID, params D
 }
 
 // GetManageTag operation middleware
-func (sh *strictHandler) GetManageTag(ctx *gin.Context, tagID TagID) {
+func (sh *strictHandler) GetManageTag(ctx *gin.Context, tagID TagID, params GetManageTagParams) {
 	var request GetManageTagRequestObject
 
 	request.TagID = tagID
+	request.Params = params
 
 	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
 		return sh.ssi.GetManageTag(ctx, request.(GetManageTagRequestObject))

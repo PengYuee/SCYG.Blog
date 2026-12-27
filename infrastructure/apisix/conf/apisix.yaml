@@ -42,4 +42,6 @@ routes:
   - id: blog-media
     uri: /media/*
     service_id: blog-http
+# HTTP 模式无证书。HTTPS 覆盖文件提供 SNI 与进程内证书引用。
+ssls: ${{BLOG_SSLS:=[]}}
 #END

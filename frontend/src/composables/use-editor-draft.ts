@@ -59,7 +59,7 @@ export function useEditorDraft() {
   const updateSlug = (slug: string): void => { slugCustomized.value = true; draft.value = { ...draft.value, slug } }
   /** 更新当前草稿。 */
   const update = (next: EditorDraft): void => { draft.value = next }
-  const toCreate = (): ArticleCreateRequest => ({ ...fields(), status: 1 })
+  const toCreate = (status: ArticleCreateRequest["status"] = 1): ArticleCreateRequest => ({ ...fields(), status })
   /** 生成服务端局部更新字段，并在持久化边界清除 Base64 图片。 */
   const fields = () => {
     const markdown = purgeDataImages(draft.value.markdown)

@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/internal/articlevisibility"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/persistence"
 )
@@ -44,7 +45,7 @@ func articleToModel(value *Article) (articleModel, error) {
 	if err != nil {
 		return articleModel{}, err
 	}
-	return articleModel{ID: value.ID().Int64(), ArticleTypeID: value.ArticleTypeID().Int64(), Title: value.Title().String(), Slug: value.Slug().String(), Digest: value.Digest().String(), Content: value.Content().String(), Status: status, Version: version, AuditFields: persistence.NewAuditFields(value.CreatedAt(), value.ModifiedAt(), value.DeletedAt())}, nil
+	return articleModel{ID: value.ID().Int64(), AuthorID: value.AuthorID().String(), ArticleTypeID: value.ArticleTypeID().Int64(), Title: value.Title().String(), Slug: value.Slug().String(), Digest: value.Digest().String(), Content: value.Content().String(), Status: status, Version: version, AuditFields: persistence.NewAuditFields(value.CreatedAt(), value.ModifiedAt(), value.DeletedAt())}, nil
 }
 
 func versionToDB(value uint64) (int64, error) {
@@ -66,6 +67,10 @@ func articleFromModel(row articleModel, tags []tagArticleModel) (*Article, error
 		return nil, fmt.Errorf("map article audit fields: %w", err)
 	}
 	id, err := NewArticleID(row.ID)
+	if err != nil {
+		return nil, err
+	}
+	author, err := content.NewAuthorID(row.AuthorID)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +110,7 @@ func articleFromModel(row articleModel, tags []tagArticleModel) (*Article, error
 		}
 		tagIDs = append(tagIDs, tagID)
 	}
-	return ReconstituteArticle(ArticleState{ID: id, ArticleTypeID: typeID, Title: title, Slug: slug, Digest: digest, Content: body, Status: status, TagIDs: tagIDs, Version: version, CreatedAt: row.CreatedAt.UTC(), ModifiedAt: persistence.EffectiveUpdatedAt(row.CreatedAt, row.UpdatedAt), DeletedAt: timeValue(row.DeletedAt, time.Time{})})
+	return ReconstituteArticle(ArticleState{ID: id, AuthorID: author, ArticleTypeID: typeID, Title: title, Slug: slug, Digest: digest, Content: body, Status: status, TagIDs: tagIDs, Version: version, CreatedAt: row.CreatedAt.UTC(), ModifiedAt: persistence.EffectiveUpdatedAt(row.CreatedAt, row.UpdatedAt), DeletedAt: timeValue(row.DeletedAt, time.Time{})})
 }
 
 func timeValue(value *time.Time, fallback time.Time) time.Time {
@@ -121,7 +126,7 @@ func result(value *Article) Result {
 	for i, id := range tags {
 		ids[i] = id.Int64()
 	}
-	return Result{ID: value.ID().Int64(), ArticleTypeID: value.ArticleTypeID().Int64(), Title: value.Title().String(), Slug: value.Slug().String(), Digest: value.Digest().String(), Content: value.Content().String(), Status: string(value.Status()), TagIDs: ids, Version: value.Version().Uint64(), CreatedAt: value.CreatedAt(), ModifiedAt: value.ModifiedAt()}
+	return Result{ID: value.ID().Int64(), AuthorID: value.AuthorID().String(), ArticleTypeID: value.ArticleTypeID().Int64(), Title: value.Title().String(), Slug: value.Slug().String(), Digest: value.Digest().String(), Content: value.Content().String(), Status: string(value.Status()), TagIDs: ids, Version: value.Version().Uint64(), CreatedAt: value.CreatedAt(), ModifiedAt: value.ModifiedAt()}
 }
 
 func projectionResult(row projectionRow, tags []TagID) (Result, error) {
@@ -161,5 +166,5 @@ func projectionResult(row projectionRow, tags []TagID) (Result, error) {
 	for i, v := range tags {
 		ids[i] = v.Int64()
 	}
-	return Result{ID: id.Int64(), ArticleTypeID: typeID.Int64(), Title: title.String(), Slug: slug.String(), Digest: digest.String(), Content: body.String(), Status: string(status), TagIDs: ids, Support: row.Support, Comment: row.Comment, Visited: row.Visited, Version: version.Uint64(), CreatedAt: row.CreatedAt.UTC(), ModifiedAt: persistence.EffectiveUpdatedAt(row.CreatedAt, row.UpdatedAt)}, nil
+	return Result{ID: id.Int64(), AuthorID: row.AuthorID, ArticleTypeID: typeID.Int64(), Title: title.String(), Slug: slug.String(), Digest: digest.String(), Content: body.String(), Status: string(status), TagIDs: ids, Support: row.Support, Comment: row.Comment, Visited: row.Visited, Version: version.Uint64(), CreatedAt: row.CreatedAt.UTC(), ModifiedAt: persistence.EffectiveUpdatedAt(row.CreatedAt, row.UpdatedAt)}, nil
 }

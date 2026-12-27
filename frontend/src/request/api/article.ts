@@ -26,7 +26,7 @@ export interface ArticleApi {
 /** 映射文章并校验生成器尚未表达的标签唯一性。 */
 function mapArticle(value: Article): ArticleDetail {
   if (new Set(value.tagIds).size !== value.tagIds.length) throw new ApiParseError("article detail", new TypeError("tagIds must contain unique values"))
-  return { id: value.id, title: value.title, slug: value.slug, digest: value.digest, markdown: value.content, articleTypeId: value.articleTypeId, articleType: { id: value.articleType.id, name: value.articleType.name, imageUrl: value.articleType.image }, tagIds: value.tagIds, status: value.status, support: value.support, comment: value.comment, visited: value.visited, version: value.version, createdAt: value.createdAt, updatedAt: value.updatedAt }
+  return { id: value.id, author: value.author, title: value.title, slug: value.slug, digest: value.digest, markdown: value.content, articleTypeId: value.articleTypeId, articleType: { id: value.articleType.id, name: value.articleType.name, imageUrl: value.articleType.image }, tagIds: value.tagIds, status: value.status, support: value.support, comment: value.comment, visited: value.visited, version: value.version, createdAt: value.createdAt, updatedAt: value.updatedAt }
 }
 
 /** 将当前 API 文章映射为领域 Markdown 模型。 */
@@ -88,24 +88,24 @@ export function createArticleApi(client: HttpTransport): ArticleApi {
       if (request.changes.articleTypeId !== undefined) changes.articleTypeId = request.changes.articleTypeId
       if (request.changes.tagIds !== undefined) changes.tagIds = [...request.changes.tagIds]
       const path: PatchManageArticleData["path"] = { articleId: request.id }
-      const headers: PatchManageArticleData["headers"] = { "If-Match": `"${request.version}"` }
+      const headers: Pick<PatchManageArticleData["headers"], "If-Match"> = { "If-Match": `"${request.version}"` }
       const response = await client.patch(`${MANAGE_ARTICLE_ROUTE}/${path.articleId}`, changes, { headers, authPolicy: "author" })
       return parseArticleDetail(response.data)
     },
     async deleteManage(target: ArticleVersionTarget): Promise<void> {
       const path: DeleteManageArticleData["path"] = { articleId: target.id }
-      const headers: DeleteManageArticleData["headers"] = { "If-Match": `"${target.version}"` }
+      const headers: Pick<DeleteManageArticleData["headers"], "If-Match"> = { "If-Match": `"${target.version}"` }
       await client.delete(`${MANAGE_ARTICLE_ROUTE}/${path.articleId}`, { headers, authPolicy: "author" })
     },
     async publish(target: ArticleVersionTarget): Promise<ArticleDetail> {
       const path: PublishManageArticleData["path"] = { articleId: target.id }
-      const headers: PublishManageArticleData["headers"] = { "If-Match": `"${target.version}"` }
+      const headers: Pick<PublishManageArticleData["headers"], "If-Match"> = { "If-Match": `"${target.version}"` }
       const response = await client.post(`${MANAGE_ARTICLE_ROUTE}/${path.articleId}/publish`, undefined, { headers, authPolicy: "author" })
       return parseArticleDetail(response.data)
     },
     async archive(target: ArticleVersionTarget): Promise<ArticleDetail> {
       const path: ArchiveManageArticleData["path"] = { articleId: target.id }
-      const headers: ArchiveManageArticleData["headers"] = { "If-Match": `"${target.version}"` }
+      const headers: Pick<ArchiveManageArticleData["headers"], "If-Match"> = { "If-Match": `"${target.version}"` }
       const response = await client.post(`${MANAGE_ARTICLE_ROUTE}/${path.articleId}/archive`, undefined, { headers, authPolicy: "author" })
       return parseArticleDetail(response.data)
     },

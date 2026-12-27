@@ -21,6 +21,9 @@ type ArticleTypeSummary struct {
 
 // GetArticleType reads one non-deleted article type.
 func (service *Service) GetArticleType(ctx context.Context, query GetArticleType) (ArticleTypeResult, error) {
+	if err := service.authorizer.Authorize(ctx, ActionManageArticleType, content.Resource{Kind: "article_type", ID: query.ID}); err != nil {
+		return ArticleTypeResult{}, permission()
+	}
 	if err := parseID(query.ID, "article_type_id"); err != nil {
 		return ArticleTypeResult{}, err
 	}
@@ -31,8 +34,7 @@ func (service *Service) GetArticleType(ctx context.Context, query GetArticleType
 	return articleTypeResult(entity), nil
 }
 
-// ListArticleTypes reads filtered and paginated article types.
-func (service *Service) ListArticleTypes(ctx context.Context, query ListArticleTypes) (ArticleTypePage, error) {
+func (service *Service) listArticleTypes(ctx context.Context, query ListArticleTypes) (ArticleTypePage, error) {
 	if err := validPage(query.Page, query.PageSize, query.Sort); err != nil {
 		return ArticleTypePage{}, err
 	}
@@ -48,7 +50,15 @@ func (service *Service) ListManageArticleTypes(ctx context.Context, input ListAr
 	if err := service.authorizer.Authorize(ctx, ActionManageArticleType, content.Resource{Kind: "article_type"}); err != nil {
 		return ArticleTypePage{}, permission()
 	}
-	return service.ListArticleTypes(ctx, input)
+	return service.listArticleTypes(ctx, input)
+}
+
+// ListArticleTypeOptions 允许编辑器选用未在公开文章中出现的分类。
+func (service *Service) ListArticleTypeOptions(ctx context.Context, input ListArticleTypes) (ArticleTypePage, error) {
+	if err := service.authorizer.Authorize(ctx, ActionSelectTaxonomy, content.Resource{Kind: "article_type"}); err != nil {
+		return ArticleTypePage{}, permission()
+	}
+	return service.listArticleTypes(ctx, input)
 }
 
 // GetArticleTypeSummariesInTx reads all requested live categories on the caller's

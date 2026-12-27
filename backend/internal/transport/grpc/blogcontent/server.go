@@ -34,25 +34,19 @@ type TaxonomyReader interface {
 	TagsByIDs(context.Context, []int64) ([]taxonomy.TagResult, error)
 }
 
-// ArticleWriter owns the four globally idempotent business commands.
-type ArticleWriter interface {
-	Create(context.Context, string, article.Create) (article.Result, error)
-	Patch(context.Context, string, article.Patch) (article.Result, error)
-	Publish(context.Context, string, article.Publish) (article.Result, error)
-	Archive(context.Context, string, article.Archive) (article.Result, error)
-}
-
-// ActiveUsers resolves a declared internal user against Blog's account registry.
-type ActiveUsers interface {
-	FindActiveByID(context.Context, user.ID) (*user.User, error)
+// Users 仅确认业务用户存在，不从用户 ID 推断操作权限。
+type Users interface {
+	FindByID(context.Context, user.ID) (*user.User, error)
 }
 
 // Dependencies contains consumer-owned capabilities, never database handles.
 type Dependencies struct {
-	Articles   ArticleReader
-	Taxonomy   TaxonomyReader
-	Operations ArticleWriter
-	Users      ActiveUsers
+	// Articles 提供公开和受托管理读取，不提供文章写入及回放。
+	Articles ArticleReader
+	// Taxonomy 提供分类、标签查询。
+	Taxonomy TaxonomyReader
+	// Users 用于确认作者的本地关联。
+	Users Users
 }
 
 // Server exposes Blog content RPCs to the trusted internal caller.
@@ -64,7 +58,7 @@ type Server struct {
 // Register registers content and standard health without opening a listener.
 // The lifecycle owner marks health serving only when startup is complete.
 func Register(server *grpc.Server, dependencies Dependencies) (*health.Server, error) {
-	if server == nil || dependencies.Articles == nil || dependencies.Taxonomy == nil || dependencies.Operations == nil || dependencies.Users == nil {
+	if server == nil || dependencies.Articles == nil || dependencies.Taxonomy == nil || dependencies.Users == nil {
 		return nil, errors.New("blog content server dependencies are incomplete")
 	}
 	blogv1.RegisterBlogContentServiceServer(server, &Server{dependencies: dependencies})
@@ -75,22 +69,30 @@ func Register(server *grpc.Server, dependencies Dependencies) (*health.Server, e
 	return checker, nil
 }
 
-func (server *Server) businessContext(ctx context.Context, raw string) (context.Context, error) {
+func (server *Server) businessUserID(ctx context.Context, raw string) (user.ID, error) {
 	if strings.HasPrefix(raw, "anonymous:") {
-		return nil, status.Error(codes.Unauthenticated, "active user required")
+		return "", status.Error(codes.Unauthenticated, "active user required")
 	}
 	id, err := user.ParseID(raw)
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "invalid user_id")
+		return "", status.Error(codes.InvalidArgument, "invalid user_id")
 	}
-	account, err := server.dependencies.Users.FindActiveByID(ctx, id)
-	if errors.Is(err, user.ErrNotFound) || (err == nil && (account == nil || !account.Active)) {
-		return nil, status.Error(codes.Unauthenticated, "active user required")
+	account, err := server.dependencies.Users.FindByID(ctx, id)
+	if errors.Is(err, user.ErrNotFound) || (err == nil && account == nil) {
+		return "", status.Error(codes.Unauthenticated, "active user required")
 	}
 	if err != nil {
-		return nil, rpcError(err)
+		return "", rpcError(err)
 	}
-	// This principal is an internal business identity, not proof of JWT authentication.
+	return id, nil
+}
+
+func (server *Server) businessContext(ctx context.Context, raw string) (context.Context, error) {
+	id, err := server.businessUserID(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	// 无任务范围的字典请求只能确认身份，不能凭用户 ID 获得权限。
 	return identityauth.WithPrincipal(ctx, identityauth.Principal{UserID: id}), nil
 }
 

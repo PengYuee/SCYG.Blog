@@ -47,7 +47,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7.4-alpine@sha256:fd2f8954a0f6bb24cd8819c9a1bf7e033efe9969d3b571104abb9a58c61e7068
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     command: [redis-server, --appendonly, "yes", --appendfsync, everysec, --save, "", --maxmemory-policy, noeviction]
     volumes:
       - redis-data:/data
@@ -59,9 +59,10 @@ services:
     restart: unless-stopped
 
   blog-setup:
-    build:
+    build: &blog_build
       context: .
       dockerfile: backend/Dockerfile
+      secrets: [go_netrc]
     entrypoint: [/migrate, "-config=", up]
     environment:
       SCYG_APP_ENV: production
@@ -77,15 +78,18 @@ services:
     restart: "no"
 
   blog:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
+    build: *blog_build
     environment:
       SCYG_APP_ENV: production
       SCYG_DATABASE_DSN: ${SCYG_DATABASE_DSN:?Set Blog DSN using host blog-db}
       SCYG_AUTH_JWT_SECRET: ${SCYG_AUTH_JWT_SECRET:?Set Blog JWT signing secret}
+      SCYG_IAM_ISSUER: ${SCYG_IAM_ISSUER:?Set the IAM HTTPS issuer ending in /}
+      SCYG_IAM_ORIGIN: &blog_origin ${SCYG_IAM_ORIGIN:?Set the public Blog HTTPS origin without a trailing slash}
+      SCYG_IAM_KEYS_DIR: /run/blog-iam
+      SCYG_IAM_CA_FILE: ${SCYG_IAM_CA_FILE:-}
       SCYG_HTTP_HOST: 0.0.0.0
       SCYG_HTTP_PORT: "8080"
+      SCYG_HTTP_CORS_ALLOWED_ORIGINS: *blog_origin
       SCYG_HTTP_TRUSTED_PROXIES: *gateway_ip
       SCYG_DOCS_ENABLED: "false"
       SCYG_AGENT_ENABLED: "true"
@@ -109,11 +113,19 @@ services:
       redis:
         condition: service_healthy
     networks:
-      - default
-      - blog-proxy
+      default: {}
+      # Blog 先于 APISIX 启动，不能动态占用网关的固定地址。
+      blog-proxy:
+        ipv4_address: "${SCYG_BLOG_PROXY_IP:-172.30.80.3}"
     read_only: true
     volumes:
       - article-images:/app/data/article-images
+      - type: bind
+        source: ${SCYG_IAM_KEYS_DIR:?Set the host IAM key directory outside the repository}
+        target: /run/blog-iam
+        read_only: true
+        bind:
+          create_host_path: false
     tmpfs:
       - /tmp:size=16m,mode=1777
     cap_drop: [ALL]
@@ -197,6 +209,10 @@ services:
     security_opt: [no-new-privileges:true]
     stop_grace_period: 40s
     restart: unless-stopped
+
+secrets:
+  go_netrc:
+    file: ${SCYG_GO_NETRC:?Set SCYG_GO_NETRC to a dedicated read-only .netrc outside the repository}
 
 networks:
   blog-proxy:

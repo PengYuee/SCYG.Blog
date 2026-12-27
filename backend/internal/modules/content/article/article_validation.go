@@ -1,12 +1,17 @@
 package article
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 )
 
 func validateDraft(draft ArticleDraft) error {
 	if !draft.ID.valid() {
 		return invalid("article_id")
+	}
+	if draft.AuthorID.String() == "" {
+		return invalid("author_id")
 	}
 	if !draft.ArticleTypeID.valid() {
 		return ErrArticleTypeRequired
@@ -37,17 +42,16 @@ func validateText(title Title, slug Slug, digest Digest, content Content) error 
 }
 
 func uniqueTags(input []TagID) ([]TagID, error) {
-	seen := make(map[TagID]struct{}, len(input))
-	result := make([]TagID, 0, len(input))
-	for _, id := range input {
+	// 关联表只保存成员，不保存顺序。与读回顺序一致，避免换序产生空修订。
+	result := slices.Clone(input)
+	slices.SortFunc(result, func(a, b TagID) int { return cmp.Compare(a.Int64(), b.Int64()) })
+	for i, id := range result {
 		if !id.valid() {
 			return nil, invalid("tag_id")
 		}
-		if _, exists := seen[id]; exists {
+		if i > 0 && result[i-1] == id {
 			return nil, ErrDuplicateTag
 		}
-		seen[id] = struct{}{}
-		result = append(result, id)
 	}
 	return result, nil
 }

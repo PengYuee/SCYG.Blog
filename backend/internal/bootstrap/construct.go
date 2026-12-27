@@ -16,7 +16,6 @@ import (
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/application"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/article"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/image"
-	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/operation"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/taxonomy"
 	identityauth "github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/auth"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/user"
@@ -84,15 +83,11 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 		return nil, fmt.Errorf("加载配置: %w", err)
 	}
 	authConfig := cfg.Auth()
-	tokenService, err := identityauth.NewTokenService([]byte(authConfig.JWTSecret()), authConfig.Issuer(), authConfig.AccessTokenTTL(), time.Now)
-	if err != nil {
-		return nil, fmt.Errorf("构造认证 token 服务: %w", err)
-	}
 	authorizer := options.Authorizer
-	currentAuthor := content.CurrentAuthorProvider(authentication.ContextCurrentAuthor{})
 	if authorizer == nil {
 		authorizer = authentication.ContextAuthorizer{}
 	}
+	currentAuthor := content.CurrentAuthorProvider(authentication.ContextCurrentAuthor{})
 	logger, err := dependencies.NewLogger(observability.LoggerOptions{Writer: writer, Environment: string(cfg.App().Environment()), Level: string(cfg.App().LogLevel())})
 	if err != nil {
 		return nil, fmt.Errorf("构造日志器: %w", err)
@@ -139,27 +134,23 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 	if versionErr != nil || dirty || version != migrations.CurrentVersion {
 		return nil, fail(ctx, errors.Join(fmt.Errorf("迁移状态无效: 当前版本=%d dirty=%t", version, dirty), versionErr))
 	}
-	var loginService *identityauth.LoginService
-	if db.GORM() != nil {
-		userRepository, repositoryErr := user.NewRepository(db.GORM())
-		if repositoryErr != nil {
-			return nil, fail(ctx, fmt.Errorf("构造用户仓储: %w", repositoryErr))
-		}
-		loginService, err = identityauth.NewLoginService(userRepository, tokenService)
-		if err != nil {
-			return nil, fail(ctx, fmt.Errorf("构造登录服务: %w", err))
-		}
+	users, err := user.NewRepository(db.GORM())
+	if err != nil {
+		return nil, fail(ctx, fmt.Errorf("构造用户仓储: %w", err))
 	}
-	configuredAuthorID := cfg.ArticleImages().DevelopmentAuthorID()
-	if cfg.App().Environment() == config.EnvironmentDevelopment && configuredAuthorID != "" {
-		authorID, parseErr := content.NewAuthorID(configuredAuthorID)
-		if parseErr != nil {
-			return nil, fail(ctx, fmt.Errorf("构造开发作者身份: %w", parseErr))
-		}
-		currentAuthor = content.NewFixedCurrentAuthorProvider(authorID)
-		if options.Authorizer == nil {
-			authorizer = content.NewDevelopmentAuthorizer(authorID)
-		}
+	identity := cfg.IAM()
+	resources, err := newIAM(identity)
+	if err != nil {
+		return nil, fail(ctx, fmt.Errorf("构造 IAM 客户端: %w", err))
+	}
+	stack = append(stack, cleanupStep{name: "IAM", close: func(context.Context) error { return resources.Close() }})
+	loginService, err := identityauth.NewLoginService(identityauth.Options{
+		Users: users, Web: resources.web, Redis: resources.redis, Key: resources.key,
+		Issuer: identity.Issuer(), WebID: identity.WebID(), Prefix: identity.Prefix(),
+		Idle: identity.Idle(), MaxAge: identity.MaxAge(),
+	})
+	if err != nil {
+		return nil, fail(ctx, fmt.Errorf("构造登录服务: %w", err))
 	}
 	imageConfig := cfg.ArticleImages()
 	imagePolicy := image.NewPolicy(image.PolicyOptions{MaxFileBytes: imageConfig.MaxFileBytes(), MaxPixels: imageConfig.MaxPixels(), MaxDimension: imageConfig.MaxDimension(), PendingTTL: imageConfig.PendingTTL(), OrphanGrace: imageConfig.OrphanGrace()})
@@ -217,9 +208,8 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 	}
 	var integration *agentIntegration
 	var agentOptions *rest.AgentOptions
-	var ledger *operation.Service
 	if cfg.Agent().Enabled() {
-		integration, ledger, err = newAgentIntegration(cfg.Agent(), db, articleService, taxonomyService, articleImages)
+		integration, err = newAgentIntegration(cfg.Agent(), articleService, taxonomyService, users)
 		if err != nil {
 			return nil, fail(ctx, fmt.Errorf("构造 Agent 集成: %w", err))
 		}
@@ -243,9 +233,6 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 	}
 	if nilLike(cleanupRunner) {
 		return nil, fail(ctx, errors.New("图片清理构造器返回空结果"))
-	}
-	if ledger != nil {
-		cleanupRunner = combinedCleanup{images: cleanupRunner, operations: ledger}
 	}
 	worker, workerErr := dependencies.NewCleanupWorker(cleanupRunner, imageConfig.CleanupInterval(), logger)
 	if workerErr != nil {
@@ -272,7 +259,10 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 	mount, err := dependencies.NewREST(rest.Options{
 		ArticleQueries: articleQueries, ArticleCommands: articleCommands, ArticleDeleter: articleService,
 		Taxonomy: taxonomyService, Images: imageService, ImagePolicy: imagePolicy,
-		Health: health, DocsEnabled: cfg.Docs().Enabled(), TokenVerifier: tokenService, Login: loginService, Agent: agentOptions,
+		Health: health, DocsEnabled: cfg.Docs().Enabled(), Login: loginService, Agent: agentOptions,
+		CheckPermissionSync: loginService.CheckPermissionSync,
+		Profiles:            user.NewProfileQuery(resources.profiles, users, identity.Issuer()), Origin: identity.Origin(),
+		SettingsURL: identity.SettingsURL(), MaxAge: identity.MaxAge(),
 	})
 	if err != nil {
 		return nil, fail(ctx, fmt.Errorf("构造 REST: %w", err))
@@ -280,16 +270,13 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 	if nilLike(mount) {
 		return nil, fail(ctx, errors.New("REST 构造器返回空结果"))
 	}
-	var agentLimitWriter func(*gin.Context)
-	if integration != nil {
-		agentLimitWriter = rest.AgentRequestTooLarge
-	}
-	httpOptions := httpserver.Options{Logger: logger, Mount: mount, HTTP: cfg.HTTP(), ArticleImages: imageConfig, AgentRequestTooLarge: agentLimitWriter}
+	// 请求体限制先于路由处理，关闭的 Agent 操作也沿用相同的 413 错误契约。
+	httpOptions := httpserver.Options{Logger: logger, Mount: mount, HTTP: cfg.HTTP(), ArticleImages: imageConfig, AgentRequestTooLarge: rest.AgentRequestTooLarge}
 	server, accessFile, err := dependencies.newHTTPWithAccessLog(cfg, httpOptions)
 	if err != nil {
 		return nil, fail(ctx, fmt.Errorf("构造 HTTP: %w", err))
 	}
-	app := newApp(ctx, cfg, logger, health, server, worker, telemetry, &databaseWithStorage{Database: db, storage: imageFilesystem, indexPublisher: indexPublisher}, options.LifecycleObserver)
+	app := newApp(ctx, cfg, logger, health, server, worker, telemetry, &databaseWithStorage{Database: db, storage: imageFilesystem, indexPublisher: indexPublisher, iam: resources}, options.LifecycleObserver)
 	app.agent = integration
 	app.accessFile = accessFile
 	return app, nil
@@ -300,6 +287,7 @@ type databaseWithStorage struct {
 	Database
 	storage        *blobstorage.Filesystem
 	indexPublisher *articleindex.Publisher
+	iam            *iamResources
 }
 
 func (resource *databaseWithStorage) Close() error {
@@ -307,7 +295,7 @@ func (resource *databaseWithStorage) Close() error {
 	if resource.indexPublisher != nil {
 		indexErr = resource.indexPublisher.Close()
 	}
-	return errors.Join(indexErr, resource.Database.Close(), resource.storage.Close())
+	return errors.Join(indexErr, resource.storage.Close(), resource.iam.Close(), resource.Database.Close())
 }
 
 type systemClock struct{}

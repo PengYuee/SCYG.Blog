@@ -116,7 +116,7 @@ func (cleanup *Cleanup) validateCandidate(ctx context.Context, candidate cleanup
 			return errors.New("图片清理认领记录为空")
 		}
 		if value.Status() != expected || value.ExpiresAt().After(now) {
-			return repo.ReleaseCleanupClaim(ctx, candidate.value.Metadata().ID, candidate.token)
+			return repo.ReleaseCleanupClaim(ctx, candidate.value.Metadata().ID, candidate.token, value.Status())
 		}
 		if expected == ArticleImageStatusOrphaned {
 			count, err := repo.CountReferencesForLockedImage(ctx, candidate.value.Metadata().ID)
@@ -124,7 +124,7 @@ func (cleanup *Cleanup) validateCandidate(ctx context.Context, candidate cleanup
 				return err
 			}
 			if count > 0 {
-				return repo.ReleaseCleanupClaim(ctx, candidate.value.Metadata().ID, candidate.token)
+				return repo.ReleaseCleanupClaim(ctx, candidate.value.Metadata().ID, candidate.token, value.Status())
 			}
 		}
 		eligible = true
@@ -134,7 +134,12 @@ func (cleanup *Cleanup) validateCandidate(ctx context.Context, candidate cleanup
 }
 
 func (cleanup *Cleanup) releaseClaim(ctx context.Context, candidate cleanupCandidate) error {
-	return cleanup.repository.ReleaseCleanupClaim(ctx, candidate.value.Metadata().ID, candidate.token)
+	err := cleanup.repository.ReleaseCleanupClaim(ctx, candidate.value.Metadata().ID, candidate.token, candidate.value.Status())
+	// Unlike release under lock, the claim may have been replaced during Blob I/O.
+	if errors.Is(err, errCleanupClaimNotFound) {
+		return nil
+	}
+	return err
 }
 
 func (cleanup *Cleanup) deleteClaimed(ctx context.Context, candidate cleanupCandidate, expected ArticleImageStatus) error {

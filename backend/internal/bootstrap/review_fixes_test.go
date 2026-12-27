@@ -35,7 +35,7 @@ func (resource *orderedDatabase) Close() error {
 	return nil
 }
 
-func (*orderedDatabase) GORM() *gorm.DB { return nil }
+func (*orderedDatabase) GORM() *gorm.DB { return &gorm.DB{} }
 
 type orderedMigration struct{ events *[]string }
 
@@ -83,7 +83,7 @@ func Test_Application_constructor_failure_cleans_in_exact_reverse_order(t *testi
 	_, err := bootstrap.New(context.Background(), bootstrap.Options{LogWriter: &bytes.Buffer{}}, dependencies)
 
 	// Then
-	if err == nil {
+	if err == nil || !strings.Contains(err.Error(), "HTTP 构造失败") {
 		t.Fatal("期望 HTTP 构造失败")
 	}
 	want := "migration,database,telemetry"

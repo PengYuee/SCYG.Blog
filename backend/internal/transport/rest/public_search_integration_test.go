@@ -24,7 +24,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	pb "github.com/PengYuee/SCYG.Blog/backend/internal/generated/proto/scyg/agent/v1"
-	identityauth "github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/auth"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/authentication"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/config"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/publicsearch"
@@ -94,16 +93,12 @@ func TestPublicSearchHTTPRedisFailurePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	author, err := identityauth.NewTokenService(secret, "blog", time.Hour, time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
 	client := &publicBoundaryClient{}
 	engine := gin.New()
 	if err := engine.SetTrustedProxies(nil); err != nil {
 		t.Fatal(err)
 	}
-	engine.Use(OptionalBearerAuthentication(author, tokens), RequireAuthenticatedRoute())
+	engine.Use(authenticate(&browserSessions{}, tokens, blogOrigin))
 	agentHandler{AgentOptions{Client: client, ReadyTimeout: time.Second, IdleTimeout: time.Second, Public: &PublicSearchOptions{Tokens: tokens, Control: control, Config: cfg.PublicSearch()}}}.register(engine)
 	host := httptest.NewServer(engine)
 	defer host.Close()

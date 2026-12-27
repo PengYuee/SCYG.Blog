@@ -25,6 +25,9 @@ func Test_OpenAPI_schema_contracts(t *testing.T) {
 	assertNoInternalDeleteFields(t, document, "ArticleType")
 	assertNoInternalDeleteFields(t, document, "Tag")
 	assertSchemaRequired(t, document, "Problem", []string{"type", "title", "status", "detail", "instance", "requestId", "errors"})
+	assertSchemaRequired(t, document, "AuthUser", []string{"id", "nickname", "avatarUrl"})
+	assertSchemaRequired(t, document, "AuthSession", []string{"user", "allPermissions", "permissions", "settingsUrl"})
+	assertSchemaRequired(t, document, "LogoutResponse", []string{"logoutUrl"})
 }
 
 func Test_OpenAPI_pagination_and_ETag_constraints(t *testing.T) {
@@ -93,6 +96,26 @@ func Test_OpenAPI_success_shapes_and_headers(t *testing.T) {
 	// When / Then
 	for label, operation := range all {
 		switch operation.OperationID {
+		case "Login", "AuthCallback":
+			assertResponseHeader(t, operation, "303", "Location")
+			if len(response(t, operation, "303").Content) != 0 || operation.RequestBody != nil {
+				t.Fatalf("%s must redirect without a request or response body", label)
+			}
+			assertProblemResponse(t, operation, "503")
+			continue
+		case "GetSession", "Logout":
+			assertJSONSuccess(t, operation, "200")
+			assertProblemResponse(t, operation, "503")
+			if operation.OperationID == "Logout" {
+				// 本地删除未确认时仍需给浏览器提供 IAM 退出地址。
+				media := response(t, operation, "503").Content.Get("application/json")
+				if media == nil || media.Schema == nil || media.Schema.Value == nil ||
+					media.Schema.Value.VisitJSON(map[string]any{"logoutUrl": "https://iam.example.test/logout"}) != nil ||
+					media.Schema.Value.VisitJSON(map[string]any{}) == nil {
+					t.Fatal("logout 503 must also support the IAM logout response")
+				}
+			}
+			continue
 		case "agentSearch", "agentWrite", "agentPolish", "agentChat", "agentPublicSearch":
 			assertJSONSuccess(t, operation, "202")
 			continue
@@ -104,10 +127,6 @@ func Test_OpenAPI_success_shapes_and_headers(t *testing.T) {
 			if media == nil || media.Schema == nil || media.Schema.Value == nil {
 				t.Fatalf("operation %s success 200 is not SSE", operation.OperationID)
 			}
-			continue
-		}
-		if operation.OperationID == "login" {
-			assertJSONSuccess(t, operation, "200")
 			continue
 		}
 		if operation.OperationID == "createManageArticleImage" {

@@ -19,14 +19,3 @@ func (ContextCurrentAuthor) CurrentAuthor(ctx context.Context) (content.AuthorID
 	}
 	return content.NewAuthorID(principal.UserID.String())
 }
-
-// ContextAuthorizer permits protected content actions only for authenticated requests.
-type ContextAuthorizer struct{}
-
-// Authorize rejects requests without an authenticated principal.
-func (ContextAuthorizer) Authorize(ctx context.Context, _ content.Action, _ content.Resource) error {
-	if _, ok := identityauth.PrincipalFromContext(ctx); !ok {
-		return content.ErrPermissionDenied
-	}
-	return nil
-}

@@ -2,8 +2,8 @@ package blogcontent
 
 import (
 	"context"
+	"slices"
 	"testing"
-	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -26,7 +26,7 @@ type scopedArticleReader struct {
 
 func (reader *scopedArticleReader) result(ctx context.Context, public bool) article.Result {
 	reader.t.Helper()
-	_, principal := identityauth.PrincipalFromContext(ctx)
+	p, principal := identityauth.PrincipalFromContext(ctx)
 	if principal == public {
 		reader.t.Fatalf("public=%t author principal=%t", public, principal)
 	}
@@ -35,6 +35,9 @@ func (reader *scopedArticleReader) result(ctx context.Context, public bool) arti
 		reader.publicCalls++
 		state = "published"
 	} else {
+		if p.UserID.String() != "abcdef0123456789abcdef0123456789" || p.AllPermissions || !slices.Equal(p.Permissions, []string{"article.read"}) {
+			reader.t.Fatalf("受托读取不能丢失本地身份或扩大管理权限：%+v", p)
+		}
 		reader.authorCalls++
 	}
 	return article.Result{ID: 1, Status: state}
@@ -77,10 +80,7 @@ func TestContentScopeDispatchPreservesIdentityBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := user.Reconstitute(id, "scope-author", "stored-test-hash", true, time.Now().UTC(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	account := linkedAccount(id)
 	reader := &scopedArticleReader{t: t}
 	server := &Server{dependencies: Dependencies{Articles: reader, Taxonomy: scopedTaxonomyReader{}, Users: testAccounts{account: account}}}
 	ctx := context.Background()
@@ -106,9 +106,9 @@ func TestContentScopeDispatchPreservesIdentityBoundary(t *testing.T) {
 	if reader.publicCalls != 2 || reader.authorCalls != 2 {
 		t.Fatalf("public=%d author=%d", reader.publicCalls, reader.authorCalls)
 	}
-	account.Active = false
+	server.dependencies.Users = testAccounts{}
 	if _, err := server.GetArticle(ctx, &blogv1.GetArticleRequest{UserId: id.String(), ContentScope: agentv1.ContentScope_CONTENT_SCOPE_AUTHOR}); status.Code(err) != codes.Unauthenticated {
-		t.Fatalf("inactive author=%v", err)
+		t.Fatalf("unlinked author=%v", err)
 	}
 }
 
@@ -180,7 +180,12 @@ func TestAnonymousSubjectCannotAccessManagementRPCs(t *testing.T) {
 	}
 	for _, check := range checks {
 		t.Run(check.name, func(t *testing.T) {
-			if err := check.call(); status.Code(err) != codes.Unauthenticated {
+			want := codes.Unauthenticated
+			switch check.name {
+			case "create", "update", "publish", "archive":
+				want = codes.PermissionDenied
+			}
+			if err := check.call(); status.Code(err) != want {
 				t.Fatalf("anonymous management access=%v", err)
 			}
 		})

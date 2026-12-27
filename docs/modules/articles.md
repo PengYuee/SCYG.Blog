@@ -17,17 +17,17 @@
 
 1. [登录作者会话](authentication.md)，进入 `/author/articles/new`；编辑已有文章使用 `/author/articles/:id/edit`，从管理详情读取文章及当前版本。
 2. 填写标题、链接名和正文，选择一个有效分类，按需选择标签。若选项已失效，先按[分类与标签](taxonomy.md#字典读取失败时如何保存文章)处理。新建时链接名随标题生成，手动修改过链接名后不再联动。首次保存后沿用此选择；重新打开已有文章时保留原链接名。
-3. 点击“保存文章”。编辑器不自动保存。每次提交都会去除标题首尾空白，并根据正文重新生成摘要，覆盖原摘要。若提取不到摘要（例如正文只有图片），则用标题作为摘要。新建时保存为草稿；编辑时不改变发布状态。保存成功后更新本地版本，保存期间继续输入的修改仍留在草稿中，需另行保存。
-4. 需要公开时，调用独立发布动作；也可以在管理创建 API 中明确选择直接创建为已发布。发布后的内容修订立即修改同一篇公开文章，不生成一份独立的待发布草稿。
+3. 新建时点击“保存草稿”，修改已有文章时点击“保存文章”。编辑器不自动保存。每次提交都会去除标题首尾空白，并根据正文重新生成摘要，覆盖原摘要。若提取不到摘要（例如正文只有图片），则用标题作为摘要。编辑不改变发布状态。保存成功后更新本地版本，保存期间继续输入的修改仍留在草稿中，需另行保存。
+4. 同时具有创建和发布权限时可以“创建并发布”。已有草稿通过管理详情单独发布。发布后的内容修订立即修改同一篇公开文章，不生成一份独立的待发布草稿。
 5. 已归档的文章只能查看和复制。若核对时发现当前文章已被归档，编辑器会保留本地正文供复制，不再允许提交。临时图片的处理见[正文图片](article-images.md#前端如何收尾)。
 
 切换文章或从编辑返回新建时，[ArticleEditorView.vue](../../frontend/src/views/author/ArticleEditorView.vue) 创建独立编辑会话。新建保存成功转入该文章的编辑地址时沿用保存结果。加载与保存见 [ArticleEditorSession.vue](../../frontend/src/components/editor/ArticleEditorSession.vue)，草稿转换见 [use-editor-draft.ts](../../frontend/src/composables/use-editor-draft.ts)。前端摘要生成、链接名生成及保存前移除 Markdown data URL 图片是客户端行为，不等于服务端重写正文。
 
-保存期间不能切换站内页面或退出登录。新建成功后，若未能自动跳转，点击“文章已保存，重新进入编辑地址”即可进入已保存文章，不会再次创建。失败后草稿只保留在当前编辑会话中，刷新、离页或退出前请先复制要保留的内容。
+保存期间不能切换站内页面或退出登录。新建成功后，具备读取和编辑权限才进入编辑地址；跳转失败可重试跳转，不会再次创建。缺少任一权限时保留本次保存结果，不再请求管理编辑页。失败后草稿只保留在当前编辑会话中，刷新、离页或退出前请先复制要保留的内容。
 
 ### 保存结果核对
 
-收到 `412` 或[写入结果不明](../services/frontend/architecture.md#状态与能力边界)时，页面暂停保存。点击“读取服务端文章”，对比服务端的标题、链接名、正文、摘要、分类、标签与发布状态。读取和确认本身都不会提交文章。
+收到 `412` 或[写入结果不明](../services/frontend/architecture.md#状态与能力边界)时，页面暂停保存。有管理读取权限时，点击“读取服务端文章”，对比服务端的标题、链接名、正文、摘要、分类、标签与发布状态。读取和确认本身都不会提交文章。只有创建权时不能读回管理文章，须请有读取权限的人核对，确认未创建后再手动提交。
 
 | 核对结果 | 下一步 |
 | --- | --- |
@@ -50,9 +50,9 @@
 
 公开与管理列表均支持分类、标签和关键词筛选；关键词实际匹配标题或摘要，不是正文全文搜索。HTTP 列表默认每页 20 条、最多 100 条，默认按创建时间降序，另有契约列明的时间／标题排序。HTTP 管理列表不提供状态筛选参数；内部 BlogContent author 搜索另支持状态筛选。公开详情不可见时返回 `404`，而不是返回草稿或归档内容。
 
-默认运行装配使用 `ContextAuthorizer`：只检查请求上下文是否有认证 Principal，不按 action、resource 或文章创建者过滤。文章表也没有文章 owner 字段。因此“作者管理”不是“只能管理自己创建的文章”，当前没有文章 owner 隔离或角色权限矩阵。显式开发身份会由组合根改用开发 Authorizer，不能当作生产身份规则。HTTP 登录与内部 RPC 活动账号校验的差异集中见[作者登录与会话](authentication.md)。
+管理列表和详情需要 `article.read`，写入按[文章动作](../requirements/iam.md#业务权限清单)独立授权，不按创建者过滤。`author_id` 记录原作者，编辑、发布、归档都不改变署名。列表和详情在文章事务结束后[批量补齐昵称与头像](../iam-integration.md#署名与基础资料)，资料不可用时仍返回文章。
 
-读取条件见 [article_query_repository.go](../../backend/internal/modules/content/article/article_query_repository.go) 的 `get`、`List`、`ListManage`；实际授权见 [context.go](../../backend/internal/platform/authentication/context.go) 的 `ContextAuthorizer.Authorize` 和 [construct.go](../../backend/internal/bootstrap/construct.go)；内部范围分流见 [read_service.go](../../backend/internal/transport/grpc/blogcontent/read_service.go)。
+读取条件见 [article_query_repository.go](../../backend/internal/modules/content/article/article_query_repository.go) 的 `get`、`List`、`ListManage`；实际授权见 [authorizer.go](../../backend/internal/platform/authentication/authorizer.go) 的 `ContextAuthorizer.Authorize` 和 [construct.go](../../backend/internal/bootstrap/construct.go)；内部范围分流见 [read_service.go](../../backend/internal/transport/grpc/blogcontent/read_service.go)。
 
 ## 内容、状态和版本
 
@@ -63,7 +63,7 @@
 - 标题和摘要去首尾空白，分别最多 120、500 个 Unicode 字符，必须非空且不含控制字符。
 - 链接名按领域规则去首尾空白并转小写，限定为小写字母／数字及分隔连字符，最多 160 个字符。HTTP 请求还必须先满足 OpenAPI 的规范小写模式，不能依赖领域层替请求修正大小写。
 - 正文必须是合法 UTF-8 且不全为空白；允许 LF、CR、TAB，拒绝其他控制字符。通过校验后保存原字符串，包括首行缩进、首尾空格和换行，不做 Markdown 重排、裁剪、HTML 清理或服务端摘要生成。当前没有额外的正文长度上限、最低段落数或发布质量校验规则。
-- 分类、标签 ID 必须有效且引用未删除资源；标签可为空，但不能重复。未删除文章的标题与链接名各有唯一约束，归档文章也继续占用这些唯一值。软删除后相应唯一值可供新文章使用，不代表恢复原文章。
+- 分类、标签 ID 必须有效且引用未删除资源；标签可为空，但不能重复。标签按 ID 升序返回，仅调整顺序不算内容变化。未删除文章的标题与链接名各有唯一约束，归档文章也继续占用这些唯一值。软删除后相应唯一值可供新文章使用，不代表恢复原文章。
 - PATCH 至少提供一个可编辑字段；未提供的字段保持原值，`tagIds: []` 明确清空标签，省略 `tagIds` 则保留。状态不属于 PATCH 字段。有效版本下所有内容都未变化时返回业务冲突，不额外增加版本。
 
 规则由 [text_value.go](../../backend/internal/modules/content/article/text_value.go)、[article_service.go](../../backend/internal/modules/content/article/article_service.go) 的 `ValidatePatch`／`applyPatch`、[article.go](../../backend/internal/modules/content/article/article.go) 的 `Revise` 维护；数据库唯一约束见 [000001_initial.up.sql](../../backend/migrations/000001_initial.up.sql)。受管正文图片引用还需完成图片校验和绑定，详见[正文图片](article-images.md)，不能把“URL 已写进正文”当成绑定成功。
@@ -118,7 +118,7 @@ HTTP 文章读写由应用层协调，而不是由 handler 分别保存后再拼
 
 ## BlogContent 写入的 operation_id 幂等
 
-内部 BlogContent 提供 Create、Update、Publish、Archive 四个写 RPC，没有删除 RPC。它们使用 `ArticleOperations` 的成功账本；这与浏览器文章保存、Agent Run 的幂等不是同一机制。当前 AI 四能力没有 Blog 写 Tool，拥有这些内部 RPC 不等于生成内容会自动保存或发布，见 [AI 辅助](ai-assistance.md)。
+内部 BlogContent 契约保留 Create、Update、Publish、Archive 四个写 RPC，但[当前受托身份只允许读取](../iam-integration.md#agent-调用和事件订阅)。四个入口均直接返回 `PermissionDenied`，不查账本、不回放结果。现行服务不装配写入账本或定期清理账本。下文仅说明保留的 `ArticleOperations` 机制，不适用于浏览器保存文章。
 
 调用方为每个新逻辑写入生成 UUID v4 `operation_id`，只有重试同一逻辑写入时沿用原 key：
 
@@ -128,9 +128,7 @@ HTTP 文章读写由应用层协调，而不是由 handler 分别保存后再拼
 4. 重放仍须通过当前调用身份和管理读取授权。文章已软删除时无法借 key 恢复，也不能取得已删除文章。Create／Update 的预备错误会延后到排除成功重放之后才影响新写入，旧请求字段失效不应导致一次已经成功的动作重做。
 5. key 到期后可能按新操作处理；不能无限期依赖它去重。重复创建可能成为新的创建尝试，重复状态动作仍受当前状态和版本约束。
 
-这条路径使用自己的 `ArticleOperations` 事务，不经过 REST 的分类摘要响应装配。RPC 最后还会查询标签名称并映射响应；响应映射在写事务之后，若此时失败，不能据此判断业务写入未发生，应沿用原 key 重试，而不是换 key 再写。
-
-仲裁和返回行为见 [article_operations.go](../../backend/internal/modules/content/application/article_operations.go) 的 `execute`，保留窗口见 [operation_repository.go](../../backend/internal/modules/content/operation/operation_repository.go) 的 `reserve`、`complete`；RPC 身份、key 校验和响应映射见 [server.go](../../backend/internal/transport/grpc/blogcontent/server.go)、[write_service.go](../../backend/internal/transport/grpc/blogcontent/write_service.go)、[article_mapper.go](../../backend/internal/transport/grpc/blogcontent/article_mapper.go)。
+仲裁和返回行为见 [article_operations.go](../../backend/internal/modules/content/application/article_operations.go) 的 `execute`，保留窗口见 [operation_repository.go](../../backend/internal/modules/content/operation/operation_repository.go) 的 `reserve`、`complete`；当前拒写入口见 [write_service.go](../../backend/internal/transport/grpc/blogcontent/write_service.go)。
 
 ## 失败后如何继续
 
@@ -143,9 +141,10 @@ HTTP 内容错误统一使用 RFC 9457 Problem；页面不应从数据库原始�
 | `404` | 文章不存在、已删除，或在公开入口不可见；不要自动创建一篇替代文章 |
 | `409` | 标题／链接名重复、无内容变化、状态迁移不允许，或分类／标签／图片等业务前置条件不满足；检查当前资源和请求，不做盲目重试 |
 | `412`／`428` | 版本过期／缺失；重新读取并协调本地修改后再提交 |
-| `500` 或网络结果不明 | 不能只凭客户端失败判断服务端未执行；HTTP 保存先读回确认，BlogContent 同一操作沿用原 key |
+| `503` | 身份服务或会话存储暂不可用，不当作退出，不自动重放写请求 |
+| `500` 或网络结果不明 | 不能只凭客户端失败判断服务端未执行；HTTP 保存先读回确认 |
 
-内部 RPC 的非法输入对应 `INVALID_ARGUMENT`，旧版本对应 `ABORTED`，状态／前置条件冲突对应 `FAILED_PRECONDITION`，唯一性冲突对应 `ALREADY_EXISTS`。具体映射维护在 [problem.go](../../backend/internal/transport/rest/content/problem.go) 与 [server.go](../../backend/internal/transport/grpc/blogcontent/server.go)，不是另一套业务规则。
+内部写 RPC 一律返回 `PERMISSION_DENIED`，不重试。HTTP 与内部查询错误映射分别见 [problem.go](../../backend/internal/transport/rest/content/problem.go) 与 [server.go](../../backend/internal/transport/grpc/blogcontent/server.go)。
 
 ## 源码与验证入口
 

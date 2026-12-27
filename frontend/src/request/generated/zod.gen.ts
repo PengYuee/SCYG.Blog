@@ -75,20 +75,29 @@ export const zAgentResumeRequest = z.strictObject({
 });
 
 /**
- * 用户名和密码登录凭据。
+ * 本站用户及 IAM 展示资料。
  */
-export const zLoginRequest = z.strictObject({
-    username: z.string().min(1).regex(/^[\s\S]{0,64}$/u),
-    password: z.string().min(1).regex(/^[\s\S]{0,256}$/u)
+export const zAuthUser = z.strictObject({
+    id: z.string(),
+    nickname: z.string(),
+    avatarUrl: z.string()
 });
 
 /**
- * 短期访问令牌。
+ * 当前用户在 Blog 的会话和权限。
  */
-export const zLoginResponse = z.strictObject({
-    accessToken: z.string().min(1),
-    tokenType: z.enum(['Bearer']),
-    expiresAt: z.iso.datetime()
+export const zAuthSession = z.strictObject({
+    user: zAuthUser,
+    allPermissions: z.boolean(),
+    permissions: z.array(z.string()),
+    settingsUrl: z.string()
+});
+
+/**
+ * 浏览器继续 IAM 退出所需的导航信息，不表示本站会话已确认删除。
+ */
+export const zLogoutResponse = z.strictObject({
+    logoutUrl: z.string()
 });
 
 /**
@@ -218,10 +227,29 @@ export const zPublicTagList = z.strictObject({
     page: zPageInfo
 });
 
+export const zTaxonomyOption = z.strictObject({
+    id: zPositiveId,
+    name: z.string().min(1)
+});
+
+export const zTaxonomyOptionList = z.strictObject({
+    items: z.array(zTaxonomyOption),
+    page: zPageInfo
+});
+
+/**
+ * 原作者公开署名。资料不可用时使用占位昵称和空头像地址。
+ */
+export const zArticleAuthor = z.strictObject({
+    nickname: z.string().min(1),
+    avatarUrl: z.string()
+});
+
 /**
  * 文章资源，包含所属类型、标签关系、状态、计数、版本和 UTC 时间。
  */
 export const zArticle = z.strictObject({
+    author: zArticleAuthor,
     title: z.string().min(1).regex(/^[\s\S]{0,120}$/u),
     slug: z.string().min(1).regex(/^[\s\S]{0,160}$/u).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
     digest: z.string().min(1).regex(/^[\s\S]{0,500}$/u),
@@ -381,6 +409,16 @@ export const zAgentRunWritable = z.strictObject({
         payload: z.unknown()
     }).nullable()
 });
+
+/**
+ * 本页已确认的本站用户 ID，须与会话主体一致。
+ */
+export const zExpectedUser = z.string().regex(/^[0-9a-f]{32}$/);
+
+/**
+ * 使用正式会话时必填，与本页已确认的本站用户 ID 一致；匿名 Bearer 请求不携带。
+ */
+export const zRunExpectedUser = z.string().regex(/^[0-9a-f]{32}$/);
 
 /**
  * Agent 生成的不透明 URL-safe ASCII 标识，长度 1–128；只允许 A–Z、a–z、0–9、点、下划线、波浪号、连字符，不能等于 . 或 ..。

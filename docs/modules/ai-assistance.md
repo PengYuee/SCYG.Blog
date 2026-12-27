@@ -25,9 +25,9 @@
 | 润色对照 `polish` | 提交原文和润色要求，展示原文、润色正文及变更说明。只处理用户提供的文本，不读取或修改原文章。原文对照依赖当前 tab 保存的输入，Run 快照不返回原始输入；换 tab、清除临时状态或存储不可用后，不能从 Run 快照补回原文。 |
 | 独立问答 `chat` | 每次提交一个问题，展示结构化回复及返回的来源入口。不同 Run 不共享聊天上下文，当前不是跨 Run 的多轮会话，也未注册 Blog 读取工具；界面能呈现来源字段，不等于聊天会主动检索文章。 |
 
-作者读取文章沿 Blog 管理投影，可包含未删除的草稿、已发布和已归档文章。这里的“作者范围”不是“仅自己创建的文章”：默认 `ContextAuthorizer` 检查当前请求是否有已认证主体，不按文章创建者过滤；文章管理查询也不附加创建者条件。Agent 经内部 BlogContent 读取时，Blog 重新确认账号仍有效，再执行现有管理授权。Run 自身仍严格按创建主体和冻结内容范围授权，不能凭知道 Run 地址访问他人的任务。
+作者搜索、写作、润色和问答都要求 `ai.use` 与 `article.read`。查询任务、回应、取消、订阅及重连也重新检查这两项权限，并限定原主体和原内容范围。已接纳的任务由受信任的 Agent 沿用接纳时的范围；BlogContent 核实本地用户后，仅为 `AUTHOR` 文章查询授予管理读取能力，可读取全站未删除的草稿、已发布和已归档文章，不能写入。首页搜索始终沿用匿名身份。
 
-对应实现为 [能力 Recipe](../../agent/src/scyg_agent/agents/recipes.py)、[生产运行器](../../agent/src/scyg_agent/agents/production.py)、[只读 Gateway](../../agent/src/scyg_agent/agents/tool_gateway.py)、[BlogContent 读取](../../backend/internal/transport/grpc/blogcontent/read_service.go)、[活动账号解析](../../backend/internal/transport/grpc/blogcontent/server.go)、[默认 Authorizer](../../backend/internal/platform/authentication/context.go) 和 [管理查询](../../backend/internal/modules/content/article/article_query_repository.go)。
+对应实现为 [能力 Recipe](../../agent/src/scyg_agent/agents/recipes.py)、[生产运行器](../../agent/src/scyg_agent/agents/production.py)、[只读 Gateway](../../agent/src/scyg_agent/agents/tool_gateway.py)、[BlogContent 读取](../../backend/internal/transport/grpc/blogcontent/read_service.go)、[本地用户解析](../../backend/internal/transport/grpc/blogcontent/server.go)、[内容授权](../../backend/internal/platform/authentication/authorizer.go) 和 [管理查询](../../backend/internal/modules/content/article/article_query_repository.go)。
 
 ## 写作：同一个 Run 内的准备、生成与确认
 
@@ -141,6 +141,7 @@ HTTP 拒绝与 Run 执行失败不是同一件事：前者说明本次请求没�
 | --- | --- |
 | `400`、`413`、`415` | 分别检查业务输入或结构、请求大小、媒体类型。保留可修改输入；交互内容校验失败不消费决定。完整大小和字段约束查合同。 |
 | `401` | 作者认证失效，重新登录并停止旧主体活动；不以新账号接管旧 Run。公共认证规则另见公共页。 |
+| `403` | 停止访问该任务，保留登录并重新确认权限。不换成匿名身份重试，不重放写请求。 |
 | `404` | 统一表示任务不存在或不可访问，包含非 owner、范围不允许；集成未启用也可返回此状态，不向用户泄露是哪一种。 |
 | `409` | 交互过期、已消费、终态或其他前置条件冲突，先查快照。恢复游标冲突可明确重新订阅，不重新执行任务。 |
 | `429` | 保留原操作；有有效 `Retry-After` 时等待并禁用重复发送，到期仅恢复手动操作，不自动创建，也不保证下次成功。公共限制的触发原因由公共页维护。 |

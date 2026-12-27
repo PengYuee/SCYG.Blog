@@ -152,7 +152,7 @@ func agentJSON(ctx *gin.Context) []byte {
 	return raw
 }
 
-func (h agentHandler) register(engine *gin.Engine) {
+func (h agentHandler) register(engine gin.IRoutes) {
 	for path, capability := range map[string]pb.AgentCapability{
 		"search": pb.AgentCapability_AGENT_CAPABILITY_SEARCH,
 		"write":  pb.AgentCapability_AGENT_CAPABILITY_WRITE,
@@ -179,9 +179,13 @@ func (h agentHandler) register(engine *gin.Engine) {
 	engine.POST("/api/v1/runs/:runId/resume", h.resume)
 	engine.POST("/api/v1/runs/:runId/cancel", h.cancel)
 	if h.Public != nil {
-		engine.POST("/api/v1/public/ai/session", h.publicSession)
-		engine.POST("/api/v1/public/ai/search", h.publicSearch)
+		h.registerPublic(engine)
 	}
+}
+
+func (h agentHandler) registerPublic(routes gin.IRoutes) {
+	routes.POST("/api/v1/public/ai/session", h.publicSession)
+	routes.POST("/api/v1/public/ai/search", h.publicSearch)
 }
 
 func (h agentHandler) get(ctx *gin.Context) {
@@ -255,6 +259,8 @@ func (h agentHandler) cancel(ctx *gin.Context) {
 }
 
 func (h agentHandler) respond(ctx *gin.Context, httpStatus int, run *pb.Run, err error) {
+	// 同一任务地址在换号或撤权后必须重新鉴权，不能复用此前的快照。
+	ctx.Header("Cache-Control", "no-store")
 	if err != nil {
 		agentFailure(ctx, err)
 		return

@@ -99,10 +99,15 @@ func (service *Service) Cancel(ctx context.Context, command Delete) error {
 		if len(images) != 1 || images[0].Metadata().OwnerID.String() != author.String() {
 			return ErrNotFound
 		}
-		if cancelErr := images[0].CancelWithGrace(service.now(), service.policy.OrphanGrace()); cancelErr != nil {
+		value := images[0]
+		previous := value.Status()
+		if cancelErr := value.CancelWithGrace(service.now(), service.policy.OrphanGrace()); cancelErr != nil {
 			return cancelErr
 		}
-		return repo.UpdateLifecycle(ctx, images[0])
+		if value.Status() == previous {
+			return nil
+		}
+		return repo.UpdateLifecycle(ctx, value, previous)
 	}))
 }
 

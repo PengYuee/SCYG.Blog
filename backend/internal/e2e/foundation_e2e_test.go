@@ -19,7 +19,7 @@ import (
 )
 
 func Test_E2E_migrations_roundtrip(t *testing.T) {
-	h := newHarness(t, allowAll{})
+	h := newHarness(t, nil)
 	defer h.close()
 	if err := h.app.Shutdown(h.ctx); err != nil {
 		t.Fatalf("迁移叙事关闭应用失败：%v", err)
@@ -53,7 +53,7 @@ func Test_E2E_scalar_is_offline_and_self_hosted(t *testing.T) {
 }
 
 func Test_E2E_public_reads_hide_drafts(t *testing.T) {
-	h := newHarness(t, allowAll{})
+	h := newHarness(t, nil)
 	// 每个真实请求使用独立 App/Engine，避免 Gin Context 在数据库收尾前复用。
 	h.restartPerRequest = true
 	defer h.close()
@@ -93,7 +93,7 @@ func Test_E2E_public_reads_hide_drafts(t *testing.T) {
 	}
 }
 
-func Test_E2E_authenticated_performs_real_crud(t *testing.T) {
+func Test_E2E_isolated_content_performs_real_crud(t *testing.T) {
 	h := newHarness(t, nil)
 	h.restartPerRequest = true
 	defer h.close()
@@ -119,24 +119,41 @@ func Test_E2E_authenticated_performs_real_crud(t *testing.T) {
 }
 
 func Test_E2E_deny_all_rejects_authenticated_writes(t *testing.T) {
-	seed := newHarness(t, allowAll{})
+	seed := newHarness(t, nil)
+	defer seed.close()
 	articleType, tag := createContent(t, seed)
 	article := createArticle(t, seed, articleType, tag, "denied", articleStatusDraft)
 	seedType, seedTag, seedArticle := resourceSeed(t, articleType), resourceSeed(t, tag), resourceSeed(t, article)
+	writes := deniedWrites(seedType, seedTag, seedArticle)
+	seed.session = ordinarySession
+	assertWritesForbidden(t, seed, writes)
 	if err := seed.app.Shutdown(seed.ctx); err != nil {
-		t.Fatalf("关闭 AllowAll seed 应用失败：%v", err)
+		t.Fatalf("关闭 seed 应用失败：%v", err)
 	}
 	seed.app = nil
 
 	production := newHarnessWithDatabase(t, content.DenyAll{}, seed)
 	defer production.close()
-	for _, write := range deniedWrites(seedType, seedTag, seedArticle) {
+	production.session = fullSession
+	assertWritesForbidden(t, production, writes)
+}
+
+func assertWritesForbidden(t *testing.T, production *harness, writes []writeCase) {
+	t.Helper()
+	for _, write := range writes {
 		before := snapshotDatabase(t, production.ctx, production.dsn)
+		verified := production.verified.Load()
 		response := production.authenticatedRequest(write.Method, write.Path, write.Body, write.Headers)
+		if production.verified.Load() == verified {
+			t.Fatalf("%s 在会话认证前被拒绝，不能证明管理授权边界", write.Name)
+		}
 		if response.StatusCode != http.StatusForbidden {
 			t.Fatalf("%s 未返回403：%d", write.Name, response.StatusCode)
 		}
 		assertForbiddenProblem(t, response)
+		if len(response.Cookies()) != 0 {
+			t.Fatalf("%s 的403不应更改会话 Cookie", write.Name)
+		}
 		after := snapshotDatabase(t, production.ctx, production.dsn)
 		if !reflect.DeepEqual(before, after) {
 			t.Fatalf("%s 的403后数据库发生变化：before=%+v after=%+v", write.Name, before, after)
@@ -145,7 +162,7 @@ func Test_E2E_deny_all_rejects_authenticated_writes(t *testing.T) {
 }
 
 func Test_E2E_production_rejects_unauthenticated_writes(t *testing.T) {
-	seed := newHarness(t, allowAll{})
+	seed := newHarness(t, nil)
 	articleType, tag := createContent(t, seed)
 	article := createArticle(t, seed, articleType, tag, "unauthenticated", articleStatusDraft)
 	seedType, seedTag, seedArticle := resourceSeed(t, articleType), resourceSeed(t, tag), resourceSeed(t, article)
@@ -170,7 +187,7 @@ func Test_E2E_production_rejects_unauthenticated_writes(t *testing.T) {
 }
 
 func Test_E2E_stale_etag_is_rejected(t *testing.T) {
-	h := newHarness(t, allowAll{})
+	h := newHarness(t, nil)
 	defer h.close()
 	_, tag := createContent(t, h)
 	location := tag.Header.Get("Location")
@@ -215,13 +232,13 @@ func Test_E2E_readiness_fails_during_database_outage(t *testing.T) {
 }
 
 func Test_E2E_restart_preserves_committed_data(t *testing.T) {
-	h := newHarness(t, allowAll{})
+	h := newHarness(t, nil)
 	defer h.close()
 	_, _ = createContent(t, h)
 	if err := h.app.Shutdown(h.ctx); err != nil {
 		t.Fatalf("重启前关闭失败：%v", err)
 	}
-	h.start(allowAll{})
+	h.start(nil)
 	response := h.authenticatedRequest(http.MethodGet, "/api/v1/manage/tags?page=1&pageSize=20", "", nil)
 	body, _ := io.ReadAll(response.Body)
 	if response.StatusCode != http.StatusOK || !strings.Contains(string(body), "e2e-tag") {
@@ -235,6 +252,14 @@ func Test_E2E_sigterm_closes_runtime(t *testing.T) {
 
 func createContent(t *testing.T, h *harness) (*http.Response, *http.Response) {
 	t.Helper()
+	pool := openPool(t, h.dsn)
+	defer pool.Close()
+	if _, err := pool.ExecContext(h.ctx, `INSERT INTO users(id, iam_issuer, iam_user_id, created_at)
+		VALUES ($1, 'https://iam.example.test/', $2, CURRENT_TIMESTAMP),
+		       ($3, 'https://iam.example.test/', $4, CURRENT_TIMESTAMP)`, e2eAuthor, authorSubject, e2eEditor, editorSubject); err != nil {
+		t.Fatalf("准备文章署名用户：%v", err)
+	}
+	h.session = fullSession
 	typeResponse := h.authenticatedRequest(http.MethodPost, "/api/v1/manage/article-types", `{"name":"e2e-type","menu":1}`, nil)
 	tagResponse := h.authenticatedRequest(http.MethodPost, "/api/v1/manage/tags", `{"name":"e2e-tag"}`, nil)
 	for _, response := range []*http.Response{typeResponse, tagResponse} {
@@ -299,5 +324,3 @@ func openPool(t *testing.T, dsn string) *sql.DB {
 	}
 	return pool
 }
-
-var _ content.Authorizer = allowAll{}

@@ -1,7 +1,6 @@
 package bootstrap
 
 import (
-	"context"
 	"errors"
 	"net"
 	"time"
@@ -12,9 +11,7 @@ import (
 
 	outbound "github.com/PengYuee/SCYG.Blog/backend/internal/adapters/agent"
 	blogpb "github.com/PengYuee/SCYG.Blog/backend/internal/generated/proto/scyg/blog/v1"
-	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/application"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/article"
-	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/operation"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/content/taxonomy"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/user"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/config"
@@ -32,34 +29,22 @@ type agentIntegration struct {
 	public   *publicsearch.Control
 }
 
-func newAgentIntegration(cfg config.Agent, db Database, articles *article.Service, taxonomyService *taxonomy.Service, articleImages *application.ArticleImages) (*agentIntegration, *operation.Service, error) {
-	ledger, err := operation.New(db.GORM())
-	if err != nil {
-		return nil, nil, err
-	}
-	operations, err := application.NewArticleOperations(application.OperationDependencies{DB: db.GORM(), Articles: articles, ArticleImages: articleImages, Operations: ledger})
-	if err != nil {
-		return nil, nil, err
-	}
-	users, err := user.NewRepository(db.GORM())
-	if err != nil {
-		return nil, nil, err
-	}
+func newAgentIntegration(cfg config.Agent, articles *article.Service, taxonomyService *taxonomy.Service, users *user.Repository) (*agentIntegration, error) {
 	client, err := outbound.New(cfg.Target(), cfg.UnaryTimeout())
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	server := grpc.NewServer()
-	healthServer, err := blogcontent.Register(server, blogcontent.Dependencies{Articles: articles, Taxonomy: taxonomyService, Operations: operations, Users: users})
+	healthServer, err := blogcontent.Register(server, blogcontent.Dependencies{Articles: articles, Taxonomy: taxonomyService, Users: users})
 	if err != nil {
-		return nil, nil, errors.Join(err, client.Close())
+		return nil, errors.Join(err, client.Close())
 	}
 	if err := blogcontent.RegisterArticleIndexSource(server, articles); err != nil {
-		return nil, nil, errors.Join(err, client.Close())
+		return nil, errors.Join(err, client.Close())
 	}
 	healthServer.SetServingStatus(blogpb.ArticleIndexSourceService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_NOT_SERVING)
 	healthServer.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-	return &agentIntegration{client: client, server: server, health: healthServer, listen: cfg.BlogContentListen()}, ledger, nil
+	return &agentIntegration{client: client, server: server, health: healthServer, listen: cfg.BlogContentListen()}, nil
 }
 
 func (a *agentIntegration) close() error {
@@ -100,16 +85,6 @@ func (a *agentIntegration) stop(timeout time.Duration) {
 	case <-timer.C:
 		a.server.Stop()
 	}
-}
-
-type combinedCleanup struct {
-	images     CleanupRunner
-	operations *operation.Service
-}
-
-func (c combinedCleanup) CleanupArticleImages(ctx context.Context) error {
-	_, err := c.operations.CleanupExpired(ctx, 1000)
-	return errors.Join(err, c.images.CleanupArticleImages(ctx))
 }
 
 func (a *agentIntegration) activate() {

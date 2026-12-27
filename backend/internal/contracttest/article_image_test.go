@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	imageAuthorIDFixture   = "abcdef0123456789abcdef0123456789"
 	articleImageIDFixture  = "0123456789abcdef0123456789abcdef"
 	articleImageKeyFixture = articleImageIDFixture + ".jpg"
 )
@@ -80,7 +81,7 @@ func Test_OpenAPI_article_image_request_validation_when_input_is_invalid(t *test
 		request *http.Request
 	}{
 		{name: "缺少文件", request: multipartRequest(t, false)},
-		{name: "非法图片标识", request: httptest.NewRequest(http.MethodDelete, "/api/v1/article-images/not-hex", nil)},
+		{name: "非法图片标识", request: deleteImageRequest("not-hex")},
 		{name: "非法存储键", request: httptest.NewRequest(http.MethodGet, "/media/article-images/../bad.jpg", nil)},
 	}
 
@@ -91,7 +92,11 @@ func Test_OpenAPI_article_image_request_validation_when_input_is_invalid(t *test
 			if routeErr != nil {
 				return
 			}
-			validationErr := openapi3filter.ValidateRequest(context.Background(), &openapi3filter.RequestValidationInput{Request: fixture.request, PathParams: pathParams, Route: route})
+			// 与合法样本一样只校验请求契约，避免缺少认证回调掩盖非法文件或路径。
+			validationErr := openapi3filter.ValidateRequest(context.Background(), &openapi3filter.RequestValidationInput{
+				Request: fixture.request, PathParams: pathParams, Route: route,
+				Options: &openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc},
+			})
 			if validationErr == nil {
 				t.Fatal("OpenAPI 请求校验器接受了非法输入")
 			}
@@ -109,7 +114,7 @@ func Test_OpenAPI_article_image_request_validation_when_input_is_valid(t *testin
 	}
 	requests := []*http.Request{
 		multipartRequest(t, true),
-		httptest.NewRequest(http.MethodDelete, "/api/v1/article-images/"+articleImageIDFixture, nil),
+		deleteImageRequest(articleImageIDFixture),
 		httptest.NewRequest(http.MethodGet, "/media/article-images/"+articleImageKeyFixture, nil),
 	}
 
@@ -123,6 +128,12 @@ func Test_OpenAPI_article_image_request_validation_when_input_is_valid(t *testin
 			t.Fatalf("OpenAPI 请求校验器拒绝合法输入：%v", validationErr)
 		}
 	}
+}
+
+func deleteImageRequest(id string) *http.Request {
+	request := httptest.NewRequest(http.MethodDelete, "/api/v1/article-images/"+id, nil)
+	request.Header.Set("X-Expected-User-Id", imageAuthorIDFixture)
+	return request
 }
 
 func multipartRequest(t *testing.T, includeFile bool) *http.Request {
@@ -145,6 +156,7 @@ func multipartRequest(t *testing.T, includeFile bool) *http.Request {
 		t.Fatalf("关闭 multipart writer 失败：%v", err)
 	}
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/manage/article-images", &body)
+	request.Header.Set("X-Expected-User-Id", imageAuthorIDFixture)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
 	return request
 }
@@ -155,7 +167,7 @@ func Test_OpenAPI_article_DTOs_when_image_contract_added(t *testing.T) {
 	document := loadAuthoritativeSpec(t)
 
 	// When / Then
-	assertExactProperties(t, document, "Article", []string{"id", "title", "slug", "digest", "content", "articleTypeId", "articleType", "tagIds", "status", "support", "comment", "visited", "version", "createdAt", "updatedAt"})
+	assertExactProperties(t, document, "Article", []string{"id", "author", "title", "slug", "digest", "content", "articleTypeId", "articleType", "tagIds", "status", "support", "comment", "visited", "version", "createdAt", "updatedAt"})
 	assertExactProperties(t, document, "ArticleCreate", []string{"title", "slug", "digest", "content", "articleTypeId", "tagIds", "status"})
 	assertExactProperties(t, document, "ArticlePatch", []string{"title", "slug", "digest", "content", "articleTypeId", "tagIds"})
 }

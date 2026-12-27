@@ -4,7 +4,7 @@ import { parseArticleDetail, parseArticleList } from "@/request/api/article"
 import { parseArticleTypes } from "@/request/api/article-type"
 import { parseTags } from "@/request/api/tag"
 
-const article = { id: 7, title: "Typed boundaries", slug: "typed-boundaries", digest: "Boundary parsing", content: "# Markdown", articleTypeId: 2, articleType: { id: 2, name: "Tech", image: null }, tagIds: [3], status: 2, support: 4, comment: 5, visited: 6, version: 1, createdAt: "2026-07-11T00:00:00Z", updatedAt: null }
+const article = { id: 7, author: { nickname: "博客用户", avatarUrl: "" }, title: "Typed boundaries", slug: "typed-boundaries", digest: "Boundary parsing", content: "# Markdown", articleTypeId: 2, articleType: { id: 2, name: "Tech", image: null }, tagIds: [3], status: 2, support: 4, comment: 5, visited: 6, version: 1, createdAt: "2026-07-11T00:00:00Z", updatedAt: null }
 
 describe("API response parsers", () => {
   it("maps a current article list envelope", () => {
@@ -13,6 +13,11 @@ describe("API response parsers", () => {
   })
 
   it("maps current article content to Markdown source", () => expect(parseArticleDetail(article).markdown).toBe("# Markdown"))
+
+  it("原作者资料降级时文章仍可读，署名不接受私有字段", () => {
+    expect(parseArticleDetail(article).author).toEqual({ nickname: "博客用户", avatarUrl: "" })
+    expect(() => parseArticleDetail({ ...article, author: { ...article.author, email: "private@example.test" } })).toThrow(ApiParseError)
+  })
 
   it("rejects undeclared article fields", () => expect(() => parseArticleDetail({ ...article, unexpected: true })).toThrow(ApiParseError))
 

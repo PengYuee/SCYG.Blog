@@ -18,7 +18,7 @@ func Test_ArticleImageHTTP_rejects_file_above_custom_limit(t *testing.T) {
 	const maxFileBytes = 2
 	policy := image.NewPolicy(image.PolicyOptions{MaxFileBytes: maxFileBytes, MaxPixels: 1, MaxDimension: 1, PendingTTL: time.Hour, OrphanGrace: time.Hour})
 	service := &imageHTTPService{}
-	handler, err := restcontent.NewHandler(service, service, service, service, service, policy)
+	handler, err := restcontent.NewHandler(service, service, service, service, service, policy, testProfiles{})
 	if err != nil {
 		t.Fatal(err)
 	}

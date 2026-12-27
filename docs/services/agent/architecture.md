@@ -6,7 +6,7 @@
 
 本文依据组合根、传输层和运行配置描述当前实现，不替代具体环境的验收证据。Agent 内部 gRPC、health HTTP 与 Worker 在同一 Python 进程运行。
 
-APISIX 接收浏览器的 HTTP/SSE 请求并转发给 Blog。Blog 验证作者 JWT 或独立匿名搜索凭证，将可信主体和内容范围传给 Agent，不传递 service JWT。Blog 与 Agent 的双向 gRPC 调用不经过 APISIX。
+APISIX 接收浏览器的 HTTP/SSE 请求并转发给 Blog。Blog 验证[本站作者会话](../../modules/authentication.md)或独立匿名搜索凭证，只将可信主体和内容范围传给 Agent，不传递浏览器凭证。Blog 与 Agent 的双向 gRPC 调用不经过 APISIX。
 
 整体服务关系见[项目架构](../../architecture.md)。本页维护 Agent 内部职责与承载映射；业务规则由 [AI 任务](../../modules/ai-assistance.md)及[公共搜索](../../modules/public-ai-search.md)维护。HTTP 与游标技术合同见[流式说明](streaming.md)，配置和启动见[服务入口](README.md)与[开发指南](development.md)。
 
