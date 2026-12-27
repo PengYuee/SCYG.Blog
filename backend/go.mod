@@ -16,7 +16,7 @@ require (
 )
 
 require (
-	github.com/PengYuee/SCYG.IAM/sdk/go v0.1.0
+	github.com/PengYuee/SCYG.IAM.Go v0.1.0
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect

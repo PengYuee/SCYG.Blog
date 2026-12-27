@@ -216,10 +216,7 @@ tasks:
   container:build:
     desc: Build the pinned API image
     cmds:
-      - >-
-          docker build --pull=false --tag {{.IMAGE}}
-          --secret "id=go_netrc,src=${SCYG_GO_NETRC:?Set SCYG_GO_NETRC to a dedicated read-only .netrc outside the repository}"
-          -f Dockerfile ..
+      - docker build --pull=false --tag {{.IMAGE}} -f Dockerfile ..
 
   compose:smoke:
     desc: Wait for PostgreSQL health, successful migration and API healthchecks

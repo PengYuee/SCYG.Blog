@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	iam "github.com/PengYuee/SCYG.IAM/sdk/go"
+	iam "github.com/PengYuee/SCYG.IAM.Go"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/redis/go-redis/v9"
 

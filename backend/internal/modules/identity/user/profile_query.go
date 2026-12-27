@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	iam "github.com/PengYuee/SCYG.IAM/sdk/go"
+	iam "github.com/PengYuee/SCYG.IAM.Go"
 )
 
 const (

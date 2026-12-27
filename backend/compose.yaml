@@ -23,7 +23,6 @@ services:
     build: &blog_build
       context: ..
       dockerfile: backend/Dockerfile
-      secrets: [go_netrc]
     entrypoint: ["/migrate", "-config=", "up"]
     restart: "no"
     environment:
@@ -86,10 +85,6 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-
-secrets:
-  go_netrc:
-    file: ${SCYG_GO_NETRC:?Set SCYG_GO_NETRC to a dedicated read-only .netrc outside the repository}
 
 volumes:
   postgres-data:

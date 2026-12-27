@@ -130,7 +130,7 @@ frontend/src/
 
 ## 署名与基础资料
 
-文章查询先取本地作者 ID，再批量取得身份关联。按签发方和主体去重，未命中项通过 [Go 服务客户端](../../SCYG.IAM/sdk/go/examples/web/README.md#按需查询公开资料)分批查询，每批不超过 100 个 ID，按返回 ID 合并。网络请求放在数据库事务之外，列表不逐篇调用 IAM。
+文章查询先取本地作者 ID，再批量取得身份关联。按签发方和主体去重，未命中项通过 [Go 服务客户端](https://github.com/PengYuee/SCYG.IAM.Go#资料查询)分批查询，每批不超过 100 个 ID，按返回 ID 合并。网络请求放在数据库事务之外，列表不逐篇调用 IAM。
 
 Blog 只缓存成功取得的展示资料，最长 15 分钟，到期按需获取，不全量同步。资料缺失或服务不可用时返回占位名和默认头像，不用邮箱补位，不缓存失败结果。当前头像地址可供浏览器直接加载，不附加机器令牌；旧地址失效时回退默认头像。浏览器不得通过 Blog 按任意 IAM ID 查询用户。
 
@@ -161,7 +161,7 @@ Blog 只缓存成功取得的展示资料，最长 15 分钟，到期按需获�
 
 ## 网关与部署边界
 
-[本机同源 HTTPS](infrastructure/apisix.md#本机同源-https)统一提供 Blog 页面、API、回调、媒体与 SSE 入口，IAM 使用独立主机。登记精确的登录和退出回调；网关保留外部主机和协议，转发 Cookie、匿名授权头、游标及 `Set-Cookie`，不记录凭据或回调授权码。私有模块、密钥和容器配置见[后端运行说明](services/backend/README.md#本地运行)。
+[本机同源 HTTPS](infrastructure/apisix.md#本机同源-https)统一提供 Blog 页面、API、回调、媒体与 SSE 入口，IAM 使用独立主机。登记精确的登录和退出回调；网关保留外部主机和协议，转发 Cookie、匿名授权头、游标及 `Set-Cookie`，不记录凭据或回调授权码。SDK 引用、密钥和容器配置见[后端运行说明](services/backend/README.md#本地运行)。
 
 沿用[现有路由分工](../infrastructure/apisix/conf/apisix.yaml)：事件流不缓冲，媒体独立转发。公网不开放 `/internal/iam/permissions`、内部 gRPC 或 Agent 控制端。业务权限由 Blog 判断，不在网关统一拦截匿名路径。公共网关归属迁移是另一项工作，不是本次修改相邻仓库的授权。
 

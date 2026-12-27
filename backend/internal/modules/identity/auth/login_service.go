@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"time"
 
-	iam "github.com/PengYuee/SCYG.IAM/sdk/go"
+	iam "github.com/PengYuee/SCYG.IAM.Go"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/user"

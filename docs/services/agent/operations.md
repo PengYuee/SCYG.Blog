@@ -75,7 +75,7 @@ LangGraph 或 checkpoint 依赖升级是兼容性变更，不是常规重启。�
 
 从仓库根执行 `task qa:agent:preview` 只显示影响。完整门禁会安装依赖、构建镜像、创建临时数据库、发起真实登录和付费模型请求，并在收尾时移除本次随机项目及其卷。不要指向已有数据库、共享卷或生产服务。
 
-1. 按[开发指南](development.md#本地拓扑)和根 [`.env.example`](../../../.env.example) 配置独立的 Blog、Agent、Provider。核实两套数据库地址分别指向 `blog-db` 和 `postgres`，宿主端口与专网不冲突。构建凭据、三套私钥、会话密钥和 IAM CA 见[后端运行说明](../backend/README.md#本地运行)。
+1. 按[开发指南](development.md#本地拓扑)和根 [`.env.example`](../../../.env.example) 配置独立的 Blog、Agent、Provider。核实两套数据库地址分别指向 `blog-db` 和 `postgres`，宿主端口与专网不冲突。三套私钥、会话密钥和 IAM CA 见[后端运行说明](../backend/README.md#本地运行)。
 2. 准备 Docker Desktop、Compose 2.24.4 以上、Node.js、已安装前端锁定依赖的工作树和 Microsoft Edge。`BLOG_TLS_DIR` 指向仓库外的 [Blog 证书目录](../../infrastructure/apisix.md#本机同源-https)。确保 Edge 信任 Blog 与 IAM 证书，`blog.localhost` 可解析到回环地址，8443 未被占用。验收不启动 Vite。
 3. 外部 IAM 必须能从浏览器和 Blog 容器访问，登记 `https://blog.localhost:8443/api/v1/auth/callback` 和退出返回地址 `https://blog.localhost:8443/`。为专用账号授予 `article.read` 与 `ai.use`。不要把密码或 Cookie 写入 `.env`。
 4. 获准后在 PowerShell 运行以下命令，在新 Edge 窗口中于三分钟内完成登录。不要复制会话或回调地址。

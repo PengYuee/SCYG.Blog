@@ -14,7 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	iam "github.com/PengYuee/SCYG.IAM/sdk/go"
+	iam "github.com/PengYuee/SCYG.IAM.Go"
 
 	"github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/user"
 )

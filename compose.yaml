@@ -62,7 +62,6 @@ services:
     build: &blog_build
       context: .
       dockerfile: backend/Dockerfile
-      secrets: [go_netrc]
     entrypoint: [/migrate, "-config=", up]
     environment:
       SCYG_APP_ENV: production
@@ -209,10 +208,6 @@ services:
     security_opt: [no-new-privileges:true]
     stop_grace_period: 40s
     restart: unless-stopped
-
-secrets:
-  go_netrc:
-    file: ${SCYG_GO_NETRC:?Set SCYG_GO_NETRC to a dedicated read-only .netrc outside the repository}
 
 networks:
   blog-proxy:

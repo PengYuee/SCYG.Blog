@@ -40,7 +40,6 @@ def test_preflight_rejects_external_blog_migration_before_start(
                 "volumes": [{"source": str(tmp_path), "target": "/run/blog-tls"}],
             },
         },
-        "secrets": {"go_netrc": {"file": str(tmp_path / "netrc")}},
     }
 
     def resolved_config(*_: str) -> bytes:

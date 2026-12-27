@@ -37,10 +37,6 @@ class Service(Setup):
         return next(volume.source for volume in self.volumes if volume.target == target)
 
 
-class BuildSecret(BaseModel):
-    file: Path
-
-
 class Services(BaseModel):
     blog: Service
     apisix: Service
@@ -70,7 +66,6 @@ class Services(BaseModel):
 
 class Topology(BaseModel):
     services: Services
-    secrets: dict[str, BuildSecret]
 
 
 def compose_output(project: str, *args: str) -> bytes:
@@ -96,20 +91,18 @@ def check_config(project: str) -> Path:
         blog = config.services.blog
         keys = blog.directory("/run/blog-iam")
         tls = config.services.apisix.directory("/run/blog-tls")
-        netrc = config.secrets["go_netrc"].file
-    except (ValidationError, KeyError, StopIteration):
+    except (ValidationError, StopIteration):
         message = "无法解析联合验收所需的 Compose 配置"
         raise SystemExit(message) from None
     config.services.check_databases()
     if blog.environment.get("SCYG_IAM_ORIGIN") != ORIGIN:
         message = f"联合验收要求 SCYG_IAM_ORIGIN={ORIGIN}"
         raise SystemExit(message)
-    if any(path.resolve().is_relative_to(ROOT) for path in (keys, tls, netrc)):
-        message = "请将构建凭据、IAM 密钥及 TLS 目录放在仓库外"
+    if any(path.resolve().is_relative_to(ROOT) for path in (keys, tls)):
+        message = "请将 IAM 密钥及 TLS 目录放在仓库外"
         raise SystemExit(message)
     certificate = tls / "blog.localhost.pem"
     files = (
-        netrc,
         keys / "blog.session",
         keys / "blog-web.key",
         keys / "blog-api.key",

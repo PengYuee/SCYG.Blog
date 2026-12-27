@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	iam "github.com/PengYuee/SCYG.IAM/sdk/go"
+	iam "github.com/PengYuee/SCYG.IAM.Go"
 )
 
 func (s *LoginService) refresh(ctx context.Context, token string) (iam.Tokens, error) {

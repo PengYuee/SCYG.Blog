@@ -60,11 +60,9 @@ defaults:
 env:
   GO_VERSION: "1.26.12"
   TASK_VERSION: "3.49.1"
-  GOPRIVATE: github.com/PengYuee/SCYG.IAM
 
 jobs:
   static-quality:
-    environment: blog-sdk-read
     name: Generation, format, lint, race and vulnerability gates
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -80,17 +78,7 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
-      - &download-sdk
-        name: Download private dependencies without retaining credentials
-        env:
-          SDK_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.IAM_SDK_READ_TOKEN || '' }}
-        run: |
-          : "${SDK_TOKEN:?Trusted SDK access required; see backend delivery guide}"
-          umask 077
-          trap 'rm -f "$HOME/.netrc"' EXIT
-          printf 'machine github.com login x-access-token password %s\n' "$SDK_TOKEN" > "$HOME/.netrc"
-          unset SDK_TOKEN
-          go mod download
+      - run: go mod download
       # go-task/setup-task v2.1.0，来源：官方 release。
       - uses: go-task/setup-task@01a4adf9db2d14c1de7a560f09170b6e0df736aa
         with:
@@ -127,7 +115,6 @@ jobs:
         run: task qa:plan PLAN_PATH="$PLAN_PATH" EVIDENCE_ROOT="$EVIDENCE_ROOT"
 
   database-quality:
-    environment: blog-sdk-read
     name: Migration roundtrip, integration and E2E gates
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -166,7 +153,7 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
-      - *download-sdk
+      - run: go mod download
       - uses: go-task/setup-task@01a4adf9db2d14c1de7a560f09170b6e0df736aa # v2.1.0
         with:
           version: ${{ env.TASK_VERSION }}
@@ -187,7 +174,6 @@ jobs:
         run: task qa:database QA_CONFIG="$QA_CONFIG"
 
   image-quality:
-    environment: blog-sdk-read
     name: Container smoke, SBOM and image vulnerability gates
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -209,16 +195,10 @@ jobs:
         with:
           version: ${{ env.TASK_VERSION }}
       - name: Run shared image and Compose smoke gates
-        env:
-          SDK_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.IAM_SDK_READ_TOKEN || '' }}
         run: |
-          : "${SDK_TOKEN:?Trusted SDK access required; see backend delivery guide}"
           umask 077
-          export SCYG_GO_NETRC="$RUNNER_TEMP/blog.netrc"
           export SCYG_IAM_KEYS_DIR="$RUNNER_TEMP/blog-keys"
-          trap 'rm -f "$SCYG_GO_NETRC"; sudo rm -rf -- "$SCYG_IAM_KEYS_DIR"' EXIT
-          printf 'machine github.com login x-access-token password %s\n' "$SDK_TOKEN" > "$SCYG_GO_NETRC"
-          unset SDK_TOKEN
+          trap 'sudo rm -rf -- "$SCYG_IAM_KEYS_DIR"' EXIT
           mkdir "$SCYG_IAM_KEYS_DIR"
           for client in blog-web blog-api blog-service; do
             openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$SCYG_IAM_KEYS_DIR/$client.key"
