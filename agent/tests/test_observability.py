@@ -3,9 +3,11 @@
 import logging
 import os
 import re
+import sys
 import time
 from contextlib import closing
 from datetime import UTC, datetime
+from io import StringIO
 from pathlib import Path
 
 import pytest
@@ -84,6 +86,38 @@ def test_local_file_recovers_after_io_failure_and_console_stays_readable(
         "attempt": 2,
         "error_code": "dependency_unavailable",
     }
+
+
+@pytest.mark.usefixtures("configured_environment")
+def test_detached_console_does_not_interrupt_file_logging(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("SCYG_AGENT_LOG_FORMAT", "text")
+    monkeypatch.setenv("SCYG_LOG_ROOT", str(tmp_path))
+    stream = StringIO()
+    stream.close()
+    with service_logging(load_settings()), monkeypatch.context() as local:
+        local.setattr(sys, "stderr", stream)
+        RunLog(RUN, ContentScope.AUTHOR, AUTHOR, "write", 1).emit(Event.STARTED)
+
+    (volume,) = (tmp_path / "blog-agent").glob("*.log")
+    record = RECORD.validate_json(volume.read_bytes())
+    assert record["message"] == "run.started"
+    assert record["run_id"] == RUN
+
+
+@pytest.mark.usefixtures("configured_environment")
+def test_relative_log_root_does_not_write_in_working_tree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SCYG_AGENT_LOG_FORMAT", "text")
+    monkeypatch.setenv("SCYG_LOG_ROOT", "logs")
+    with service_logging(load_settings()):
+        RunLog(RUN, ContentScope.AUTHOR, AUTHOR, "write", 1).emit(Event.STARTED)
+
+    assert not (tmp_path / "logs").exists()
+    assert "INFO run.started" in capsys.readouterr().err
 
 
 def test_restart_appends_to_latest_part_and_next_hour_starts_fresh(

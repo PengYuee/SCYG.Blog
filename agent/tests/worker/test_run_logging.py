@@ -13,13 +13,15 @@ from openai import APIStatusError
 from pydantic import SecretStr, TypeAdapter
 
 from scyg_agent.agents import AgentFailure, FailureKind
-from scyg_agent.agents.context import AgentRequestContext
+from scyg_agent.agents.context import AgentRequestContext, Quality
+from scyg_agent.agents.model_log import ModelCall
 from scyg_agent.agents.model_policy import PublicModelPolicy, close_models
 from scyg_agent.agents.runner import AgentFailed, AgentRunOutcome
 from scyg_agent.config import load_settings
 from scyg_agent.domain.ports.terminal_commit import TerminalLeaseLost
 from scyg_agent.domain.runs import Run, RunId, UserId
 from scyg_agent.domain.runs.repository import Renewed, RenewRequest, RunLease
+from scyg_agent.observability.events import observe_attempt
 from scyg_agent.observability.logging import service_logging
 from scyg_agent.worker import WorkerConfig, WorkerDependencies
 from scyg_agent.worker.executor import execute_lease
@@ -50,6 +52,37 @@ class AttemptRepository(LoadedRepository):
                 expires_at=request.guard.now + request.lease_duration,
             )
         )
+
+
+@pytest.mark.usefixtures("configured_environment")
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [(TimeoutError("private-timeout"), "timeout"), (ValueError("private-data"), "model_error")],
+)
+def test_model_failure_is_classified_without_swallowing_or_leaking_the_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    code: str,
+) -> None:
+    monkeypatch.setenv("SCYG_AGENT_LOG_FORMAT", "json")
+    run = replace(running_run(), id=RunId("run_" + "1" * 32), owner_user_id=AUTHOR)
+    with (
+        service_logging(load_settings()),
+        observe_attempt(run),
+        pytest.raises(type(error)) as caught,
+        ModelCall(Quality.STANDARD),
+    ):
+        raise error
+
+    assert caught.value is error
+    raw = capsys.readouterr().err
+    assert "private-" not in raw
+    record = RECORD.validate_json(raw)
+    assert record["message"] == "model.failed"
+    assert record["error_code"] == code
+    assert record["run_id"] == str(run.id)
+    assert "provider_status" not in record
 
 
 @pytest.mark.anyio

@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from scyg_agent.adapters.database.records import Base
 
 config = context.config
-if config.config_file_name is not None:
+# 仅独立命令行配置日志。应用内迁移沿用宿主的处理器和日志级别。
+if config.cmd_opts is not None and config.config_file_name is not None:
     fileConfig(config.config_file_name)
 target_metadata = Base.metadata
 

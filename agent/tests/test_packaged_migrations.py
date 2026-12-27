@@ -1,5 +1,6 @@
 """Public setup entry points execute packaged Alembic assets outside cwd."""
 
+import logging
 import os
 import shutil
 from io import StringIO
@@ -16,8 +17,14 @@ from tests.test_local_setup import settings as local_settings
 @pytest.mark.parametrize("entrypoint", ["local", "deployment"])
 @pytest.mark.parametrize("fails", [False, True])
 def test_setup_consumes_packaged_migrations_and_restores_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entrypoint: str, *, fails: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    entrypoint: str,
+    *,
+    fails: bool,
 ) -> None:
+    worker_log = logging.getLogger("scyg_agent.observability.events")
     source = Path(__file__).parents[1]
     package = tmp_path / "site-packages" / "scyg_agent"
     package.mkdir(parents=True)
@@ -71,3 +78,6 @@ def test_setup_consumes_packaged_migrations_and_restores_environment(
         assert "CREATE TABLE agent_runs" in sql
         assert "CREATE TABLE agent_successful_operations" in sql
     assert os.environ["SCYG_AGENT_DATABASE_URL"] == previous_url
+    # 宿主在迁移后仍应能收到已有 Worker 日志器的事件。
+    worker_log.warning("worker-after-migration")
+    assert (worker_log.name, logging.WARNING, "worker-after-migration") in caplog.record_tuples
