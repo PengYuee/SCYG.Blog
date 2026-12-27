@@ -37,7 +37,14 @@ func Test_ContentREST_create_draft_response_satisfies_article_contract_without_p
 	if err != nil {
 		t.Fatalf("load authoritative contract: %v", err)
 	}
-	if err := document.Components.Schemas["Article"].Value.VisitJSON(body); err != nil {
+	if document.Components == nil {
+		t.Fatal("missing OpenAPI components")
+	}
+	schema := document.Components.Schemas["Article"]
+	if schema == nil || schema.Value == nil {
+		t.Fatal("missing Article response schema")
+	}
+	if err := schema.Value.VisitJSON(body); err != nil {
 		t.Fatalf("created draft violates Article response contract: %v", err)
 	}
 }

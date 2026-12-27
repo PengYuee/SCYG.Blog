@@ -98,13 +98,23 @@ func setupAgentBoundary(t *testing.T, s *agentBoundaryServer) string {
 	return host.URL
 }
 
+func agentPostRequest(t *testing.T, target string, body io.Reader) *http.Request {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, target, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "a9ab8550-a044-4e78-b17d-5ea7d0bb380c")
+	return req
+}
+
 func TestAgentCreationPreservesJSONAndRejectsOversizedBodies(t *testing.T) {
 	server := &agentBoundaryServer{requests: make(chan *pb.CreateRunRequest, 1)}
 	host := setupAgentBoundary(t, server)
 	raw := []byte(" \n null \t")
-	req, _ := http.NewRequest(http.MethodPost, host+"/api/v1/ai/chat", bytes.NewReader(raw))
+	req := agentPostRequest(t, host+"/api/v1/ai/chat", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	req.Header.Set("Idempotency-Key", "a9ab8550-a044-4e78-b17d-5ea7d0bb380c")
 	response, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -118,12 +128,10 @@ func TestAgentCreationPreservesJSONAndRejectsOversizedBodies(t *testing.T) {
 		t.Fatal("raw JSON or fixed capability changed")
 	}
 	for _, chunked := range []bool{false, true} {
-		req, _ = http.NewRequest(http.MethodPost, host+"/api/v1/ai/chat", bytes.NewReader(bytes.Repeat([]byte("x"), 1<<20+1)))
+		req = agentPostRequest(t, host+"/api/v1/ai/chat", bytes.NewReader(bytes.Repeat([]byte("x"), 1<<20+1)))
 		if chunked {
 			req.ContentLength = -1
 		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Idempotency-Key", "a9ab8550-a044-4e78-b17d-5ea7d0bb380c")
 		response, err = http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -170,9 +178,7 @@ func TestAgentResumePreservesPayloadPresence(t *testing.T) {
 		if explicitNull {
 			raw = `{"interactionId":"交互","decision":"approve","payload":null}`
 		}
-		req, _ := http.NewRequest(http.MethodPost, host+"/api/v1/runs/safe-run/resume", bytes.NewBufferString(raw))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Idempotency-Key", "a9ab8550-a044-4e78-b17d-5ea7d0bb380c")
+		req := agentPostRequest(t, host+"/api/v1/runs/safe-run/resume", bytes.NewBufferString(raw))
 		response, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -187,9 +193,7 @@ func TestAgentResumePreservesPayloadPresence(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{`null`, `[]`, `{"interactionId":"","decision":"approve"}`, `{"interactionId":"交互","decision":""}`} {
-		req, _ := http.NewRequest(http.MethodPost, host+"/api/v1/runs/safe-run/resume", bytes.NewBufferString(raw))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Idempotency-Key", "a9ab8550-a044-4e78-b17d-5ea7d0bb380c")
+		req := agentPostRequest(t, host+"/api/v1/runs/safe-run/resume", bytes.NewBufferString(raw))
 		response, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

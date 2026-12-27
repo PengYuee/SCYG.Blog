@@ -174,7 +174,7 @@ func Test_OpenAPI_article_DTOs_when_image_contract_added(t *testing.T) {
 
 func assertExactProperties(t *testing.T, document *openapi3.T, name string, expected []string) {
 	t.Helper()
-	properties := document.Components.Schemas[name].Value.Properties
+	properties := requireSchema(t, document.Components.Schemas, name).Value.Properties
 	actual := make([]string, 0, len(properties))
 	for property := range properties {
 		actual = append(actual, property)

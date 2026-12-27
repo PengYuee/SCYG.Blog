@@ -40,7 +40,11 @@ func Test_FixedCurrentAuthorProvider_returns_stable_author(t *testing.T) {
 
 func Test_CurrentAuthorProviderOrUnavailable_denies_nil_provider(t *testing.T) {
 	// When
-	_, err := content.CurrentAuthorProviderOrUnavailable(nil).CurrentAuthor(context.Background())
+	provider := content.CurrentAuthorProviderOrUnavailable(nil)
+	if provider == nil {
+		t.Fatal("未提供作者来源时应返回不可用的提供器")
+	}
+	_, err := provider.CurrentAuthor(t.Context())
 	// Then
 	if !errors.Is(err, content.CurrentAuthorUnavailableError{}) {
 		t.Fatalf("err=%v", err)
@@ -58,7 +62,11 @@ func Test_CurrentAuthorProviderOrUnavailable_denies_typed_nil_provider_with_stab
 	var candidate *nilCurrentAuthorProvider
 
 	// When
-	_, err := content.CurrentAuthorProviderOrUnavailable(candidate).CurrentAuthor(context.Background())
+	provider := content.CurrentAuthorProviderOrUnavailable(candidate)
+	if provider == nil {
+		t.Fatal("带类型的空作者来源应回退到不可用的提供器")
+	}
+	_, err := provider.CurrentAuthor(t.Context())
 
 	// Then
 	var unavailable content.CurrentAuthorUnavailableError

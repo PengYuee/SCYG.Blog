@@ -25,7 +25,28 @@ func loadAuthoritativeSpec(t *testing.T) *openapi3.T {
 	if validationErr := document.Validate(context.Background()); validationErr != nil {
 		t.Fatalf("validate authoritative OpenAPI document: %v", validationErr)
 	}
+	if document.Components == nil {
+		t.Fatal("missing OpenAPI components")
+	}
 	return document
+}
+
+func requireSchema(t *testing.T, schemas openapi3.Schemas, name string) *openapi3.SchemaRef {
+	t.Helper()
+	ref := schemas[name]
+	if ref == nil || ref.Value == nil {
+		t.Fatalf("missing or unresolved schema %q", name)
+	}
+	return ref
+}
+
+func requireParameter(t *testing.T, document *openapi3.T, name string) *openapi3.Parameter {
+	t.Helper()
+	ref := document.Components.Parameters[name]
+	if ref == nil || ref.Value == nil || ref.Value.Schema == nil || ref.Value.Schema.Value == nil {
+		t.Fatalf("parameter %s has no schema", name)
+	}
+	return ref.Value
 }
 
 // operations returns every declared HTTP operation with a stable label.
@@ -42,6 +63,9 @@ func operations(document *openapi3.T) map[string]*openapi3.Operation {
 // response returns a declared response or fails with operation context.
 func response(t *testing.T, operation *openapi3.Operation, status string) *openapi3.Response {
 	t.Helper()
+	if operation == nil || operation.Responses == nil {
+		t.Fatalf("missing operation or responses for status %s", status)
+	}
 	entry := operation.Responses.Value(status)
 	if entry == nil || entry.Value == nil {
 		t.Fatalf("operation %s missing response %s", operation.OperationID, status)

@@ -35,11 +35,12 @@ func Test_OpenAPI_pagination_and_ETag_constraints(t *testing.T) {
 	document := loadAuthoritativeSpec(t)
 	page := parameterSchema(t, document, "Page")
 	pageSize := parameterSchema(t, document, "PageSize")
-	publicPage := parameterSchema(t, document, "PublicPage")
-	publicPageSize := parameterSchema(t, document, "PublicPageSize")
-	if !document.Components.Parameters["PublicPage"].Value.Required || !document.Components.Parameters["PublicPageSize"].Value.Required {
+	publicPageParam := requireParameter(t, document, "PublicPage")
+	publicSizeParam := requireParameter(t, document, "PublicPageSize")
+	if !publicPageParam.Required || !publicSizeParam.Required {
 		t.Fatal("public page and pageSize must be required")
 	}
+	publicPage, publicPageSize := publicPageParam.Schema.Value, publicSizeParam.Schema.Value
 	if publicPage.Min == nil || *publicPage.Min != 1 || publicPageSize.Min == nil || *publicPageSize.Min != 1 || publicPageSize.Max == nil || *publicPageSize.Max != 100 {
 		t.Fatal("public pagination must have range page >= 1 and pageSize 1..100")
 	}
@@ -181,7 +182,7 @@ func Test_OpenAPI_success_shapes_and_headers(t *testing.T) {
 
 func assertEnumValues(t *testing.T, document *openapi3.T, name string, expected []any) {
 	t.Helper()
-	actual := document.Components.Schemas[name].Value.Enum
+	actual := requireSchema(t, document.Components.Schemas, name).Value.Enum
 	if !slices.Equal(actual, expected) {
 		t.Fatalf("schema %s 枚举值 = %v，期望 %v", name, actual, expected)
 	}
@@ -189,7 +190,7 @@ func assertEnumValues(t *testing.T, document *openapi3.T, name string, expected 
 
 func assertSchemaRequired(t *testing.T, document *openapi3.T, name string, required []string) {
 	t.Helper()
-	schema := document.Components.Schemas[name].Value
+	schema := requireSchema(t, document.Components.Schemas, name).Value
 	for _, property := range required {
 		if !contains(schema.Required, property) {
 			t.Fatalf("schema %s does not require %s", name, property)
@@ -199,7 +200,7 @@ func assertSchemaRequired(t *testing.T, document *openapi3.T, name string, requi
 
 func assertPatchSchema(t *testing.T, document *openapi3.T, name string) {
 	t.Helper()
-	schema := document.Components.Schemas[name].Value
+	schema := requireSchema(t, document.Components.Schemas, name).Value
 	if schema.MinProps != 1 || schema.AdditionalProperties.Has == nil || *schema.AdditionalProperties.Has {
 		t.Fatalf("schema %s must require one known property", name)
 	}
@@ -213,7 +214,7 @@ func assertPatchSchema(t *testing.T, document *openapi3.T, name string) {
 
 func assertNoInternalDeleteFields(t *testing.T, document *openapi3.T, name string) {
 	t.Helper()
-	properties := document.Components.Schemas[name].Value.Properties
+	properties := requireSchema(t, document.Components.Schemas, name).Value.Properties
 	for _, forbidden := range []string{"is_deleted", "deletion_time", "created_by", "updated_by"} {
 		if _, exists := properties[forbidden]; exists {
 			t.Fatalf("schema %s exposes internal field %s", name, forbidden)
@@ -223,19 +224,16 @@ func assertNoInternalDeleteFields(t *testing.T, document *openapi3.T, name strin
 
 func parameterSchema(t *testing.T, document *openapi3.T, name string) *openapi3.Schema {
 	t.Helper()
-	parameter := document.Components.Parameters[name]
-	if parameter == nil || parameter.Value == nil || parameter.Value.Schema == nil || parameter.Value.Schema.Value == nil {
-		t.Fatalf("parameter %s has no schema", name)
-	}
-	return parameter.Value.Schema.Value
+	return requireParameter(t, document, name).Schema.Value
 }
 
-func assertJSONSuccess(t *testing.T, operation *openapi3.Operation, status string) {
+func assertJSONSuccess(t *testing.T, operation *openapi3.Operation, status string) *openapi3.SchemaRef {
 	t.Helper()
 	media := response(t, operation, status).Content.Get("application/json")
 	if media == nil || media.Schema == nil || media.Schema.Value == nil {
 		t.Fatalf("operation %s success %s is not JSON", operation.OperationID, status)
 	}
+	return media.Schema
 }
 
 func assertResponseHeader(t *testing.T, operation *openapi3.Operation, status string, name string) {

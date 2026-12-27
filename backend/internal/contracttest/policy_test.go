@@ -90,8 +90,8 @@ func Test_OpenAPI_session_cookie_and_anonymous_bearer_security_contract(t *testi
 func TestExpectedUserHeaderPolicy(t *testing.T) {
 	document := loadAuthoritativeSpec(t)
 	for name, required := range map[string]bool{"ExpectedUser": true, "RunExpectedUser": false} {
-		schema := parameterSchema(t, document, name)
-		param := document.Components.Parameters[name].Value
+		param := requireParameter(t, document, name)
+		schema := param.Schema.Value
 		if param.In != openapi3.ParameterInHeader || param.Name != "X-Expected-User-Id" || param.Required != required ||
 			schema.Pattern != `^[0-9a-f]{32}$` || schema.VisitJSON("abcdef0123456789abcdef0123456789") != nil {
 			t.Fatalf("%s must declare the local user ID header, required=%t", name, required)

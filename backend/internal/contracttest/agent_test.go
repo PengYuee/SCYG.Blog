@@ -55,7 +55,7 @@ func Test_OpenAPI_agent_paths_and_request_contracts(t *testing.T) {
 		}
 	}
 	search := all["POST /api/v1/public/ai/search"]
-	if search.RequestBody == nil || search.RequestBody.Value == nil || !search.RequestBody.Value.Required {
+	if search == nil || search.RequestBody == nil || search.RequestBody.Value == nil || !search.RequestBody.Value.Required {
 		t.Fatal("public search must require a JSON body")
 	}
 	media := search.RequestBody.Value.Content.Get("application/json")
@@ -65,7 +65,7 @@ func Test_OpenAPI_agent_paths_and_request_contracts(t *testing.T) {
 	for _, status := range []string{"401", "409", "413", "415"} {
 		assertProblemResponse(t, search, status)
 	}
-	if response(t, search, "202").Content.Get("application/json").Schema.Ref != "#/components/schemas/AgentRun" {
+	if assertJSONSuccess(t, search, "202").Ref != "#/components/schemas/AgentRun" {
 		t.Fatal("public search must return the shared AgentRun")
 	}
 	session := all["POST /api/v1/public/ai/session"]
@@ -78,7 +78,7 @@ func Test_OpenAPI_agent_paths_and_request_contracts(t *testing.T) {
 			t.Fatalf("Idempotency-Key accepted %q", invalid)
 		}
 	}
-	if response(t, session, "200").Content.Get("application/json").Schema.Ref != "#/components/schemas/PublicSearchSession" {
+	if assertJSONSuccess(t, session, "200").Ref != "#/components/schemas/PublicSearchSession" {
 		t.Fatal("public session must return PublicSearchSession")
 	}
 }
@@ -87,8 +87,8 @@ func Test_OpenAPI_public_search_schema_behavior(t *testing.T) {
 	document := loadAuthoritativeSpec(t)
 	assertExactProperties(t, document, "PublicSearchSession", []string{"accessToken", "expiresAt", "queryMaxChars", "maxResults"})
 	assertSchemaRequired(t, document, "PublicSearchSession", []string{"accessToken", "expiresAt", "queryMaxChars", "maxResults"})
-	session := document.Components.Schemas["PublicSearchSession"].Value
-	if session.Properties["expiresAt"].Value.Format != "date-time" {
+	session := requireSchema(t, document.Components.Schemas, "PublicSearchSession").Value
+	if requireSchema(t, session.Properties, "expiresAt").Value.Format != "date-time" {
 		t.Fatal("session expiresAt must be date-time")
 	}
 	valid := map[string]any{"accessToken": "opaque", "expiresAt": "2026-10-10T12:00:00Z", "queryMaxChars": float64(2000), "maxResults": float64(5)}
@@ -108,8 +108,8 @@ func Test_OpenAPI_public_search_schema_behavior(t *testing.T) {
 	}
 	assertExactProperties(t, document, "SearchInput", []string{"query", "max_results"})
 	assertSchemaRequired(t, document, "SearchInput", []string{"query"})
-	search := document.Components.Schemas["SearchInput"].Value
-	if search.Properties["max_results"].Value.Default != float64(5) {
+	search := requireSchema(t, document.Components.Schemas, "SearchInput").Value
+	if requireSchema(t, search.Properties, "max_results").Value.Default != float64(5) {
 		t.Fatal("SearchInput max_results must default to 5")
 	}
 	for _, validInput := range []any{map[string]any{"query": "Go"}, map[string]any{"query": "Go", "max_results": float64(20)}} {
