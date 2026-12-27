@@ -15,8 +15,7 @@ import (
 )
 
 func addSession(req *http.Request, id string) {
-	req.AddCookie(&http.Cookie{Name: "__Host-blog-session", Value: "old"})
-	req.AddCookie(&http.Cookie{Name: "__Host-blog-session-old", Value: id})
+	req.Header.Add("Cookie", "__Host-blog-session=old; __Host-blog-session-old="+id)
 }
 
 func addAuthorSession(req *http.Request, sessionID, expectedUserID string) {
@@ -45,7 +44,7 @@ func TestSessionRejectsOtherCredentialsAndIsolatesExpiredGeneration(t *testing.T
 			s := &browserSessions{principal: auth.Principal{UserID: blogUserID, Subject: iamSubject}, authErr: tc.err}
 			req := httptest.NewRequest("GET", "/api/v1/auth/me", nil)
 			addSession(req, "selected")
-			req.AddCookie(&http.Cookie{Name: "__Host-blog-session-other", Value: "not-selected"})
+			req.Header.Add("Cookie", "__Host-blog-session-other=not-selected")
 			if tc.header != "" {
 				req.Header.Set("Authorization", tc.header)
 			}
@@ -223,7 +222,7 @@ func TestLogoutClearsCredentialsAndReportsLocalAndIAMFailures(t *testing.T) {
 			req := httptest.NewRequest("POST", "/api/v1/auth/logout", nil)
 			sameOrigin(req)
 			addSession(req, "active")
-			req.AddCookie(&http.Cookie{Name: "__Host-blog-pending-next", Value: "browser"})
+			req.Header.Add("Cookie", "__Host-blog-pending-next=browser")
 			out := authResponse(t, sessionRouter(t, s), req, tc.status)
 			cookies := responseCookies(t, out)
 			if len(s.authenticated) != 0 || !slices.Equal(s.ended, []string{"active"}) || s.logouts != 1 || len(cookies) != 2 {

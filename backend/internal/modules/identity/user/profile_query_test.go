@@ -22,6 +22,7 @@ import (
 const issuer = "https://iam.test/"
 
 type profileTransport struct {
+	t           *testing.T
 	unavailable bool
 	batches     [][]string
 	nickname    string
@@ -30,15 +31,19 @@ type profileTransport struct {
 // RoundTrip 替代外部 IAM，故意打乱返回顺序并省略缺失的用户。
 func (p *profileTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Body != nil {
-		defer req.Body.Close()
+		defer func() {
+			if err := req.Body.Close(); err != nil {
+				p.t.Errorf("关闭资料测试请求体: %v", err)
+			}
+		}()
 	}
 	status := http.StatusOK
 	var data any
 	switch req.URL.Path {
 	case "/.well-known/openid-configuration":
-		data = map[string]string{"issuer": issuer, "token_endpoint": "https://iam.test/token"}
+		data = map[string]string{"issuer": issuer, "token_endpoint": issuer + "token"}
 	case "/token":
-		data = map[string]any{"access_token": "profile-fixture", "token_type": "Bearer", "expires_in": 600}
+		data = map[string]any{"access_token": rand.Text(), "token_type": "Bearer", "expires_in": 600}
 	case "/api/v1/profiles/query":
 		var input struct {
 			IDs []string `json:"userIds"`
@@ -98,6 +103,7 @@ const missingSubject = "11111111-1111-4111-8111-111111111111"
 
 func newProfileQuery(t *testing.T, transport *profileTransport, users *user.Repository) *user.ProfileQuery {
 	t.Helper()
+	transport.t = t
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,7 @@
 package rest
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -123,16 +124,21 @@ func publicRoute(method, path string) bool {
 	}
 }
 
-func authProblem(c *gin.Context, status int, detail string) {
+func authProblem(c *gin.Context, status int32, detail string) {
+	c.Header("Content-Type", "application/problem+json")
+	c.AbortWithStatusJSON(int(status), authProblemBody(c.Request.Context(), c.Request.URL.Path, status, detail))
+}
+
+func authProblemBody(ctx context.Context, path string, status int32, detail string) generated.Problem {
 	code := "unauthenticated"
-	if status == http.StatusForbidden {
+	switch status {
+	case http.StatusForbidden:
 		code = "permission_denied"
-	} else if status == http.StatusServiceUnavailable {
+	case http.StatusServiceUnavailable:
 		code = "service_unavailable"
 	}
-	c.Header("Content-Type", "application/problem+json")
-	c.AbortWithStatusJSON(status, generated.Problem{
-		Type: "https://scyg.blog/problems/" + code, Title: detail, Detail: detail, Status: int32(status),
-		Instance: c.Request.URL.Path, RequestID: observability.RequestIDFromContext(c.Request.Context()), Errors: map[string][]string{},
-	})
+	return generated.Problem{
+		Type: "https://scyg.blog/problems/" + code, Title: detail, Detail: detail, Status: status,
+		Instance: path, RequestID: observability.RequestIDFromContext(ctx), Errors: map[string][]string{},
+	}
 }

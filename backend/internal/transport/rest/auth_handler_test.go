@@ -275,8 +275,16 @@ func TestLoginHandlerRejectsInvalidCallbackWithoutChangingSession(t *testing.T) 
 
 func TestLoginHandlerWithoutReturnTargetAndUnavailableIAM(t *testing.T) {
 	s := &browserSessions{beginErr: errors.New("discovery failed")}
-	router := sessionRouter(t, s)
-	out := authResponse(t, router, httptest.NewRequest("GET", "/api/v1/auth/login", nil), 503)
+	router := obs04HTTPHandler(t, new(bytes.Buffer), sessionMount(t, s))
+	req := httptest.NewRequest("GET", "/api/v1/auth/login", nil)
+	req.Header.Set("X-Request-ID", "login-unavailable")
+	out := authResponse(t, router, req, 503)
+	var problem generated.Problem
+	if err := json.Unmarshal(out.Body.Bytes(), &problem); err != nil || problem.Status != 503 ||
+		problem.RequestID != "login-unavailable" || problem.Instance != req.URL.Path ||
+		problem.Type != "https://scyg.blog/problems/service_unavailable" || strings.Contains(out.Body.String(), s.beginErr.Error()) {
+		t.Fatal("登录依赖不可用时应返回关联原请求的脱敏 503 Problem")
+	}
 	if s.page != "/" || out.Header().Get("Content-Type") != "application/problem+json" ||
 		out.Header().Get("Location") != "" || len(responseCookies(t, out)) != 0 {
 		t.Fatal("unavailable IAM must not start a browser login")

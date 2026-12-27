@@ -31,6 +31,7 @@ const (
 )
 
 type loginFixture struct {
+	t         *testing.T
 	service   *auth.LoginService
 	users     loginUsers
 	store     loginStore
@@ -52,6 +53,7 @@ func newLoginFixture(t *testing.T) *loginFixture {
 		return k
 	}
 	f := &loginFixture{
+		t:      t,
 		store:  loginStore{values: make(map[string]string)},
 		signer: key(),
 		nonces: make(map[string]string),
@@ -69,7 +71,11 @@ func newLoginFixture(t *testing.T) *loginFixture {
 	}
 	db := redis.NewClient(&redis.Options{Addr: "redis.invalid:6379"})
 	db.AddHook(&f.store)
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	f.service, err = auth.NewLoginService(auth.Options{
 		Users: &f.users, Web: func(context.Context) (*iam.Client, error) { return client, nil },
 		Redis: db, Key: make([]byte, 32), Issuer: testIssuer, WebID: "blog-web",
@@ -103,7 +109,11 @@ func (f *loginFixture) begin(t *testing.T, dest string) (url.Values, string) {
 // RoundTrip 只响应测试签发方，SDK 仍用真实授权上下文和公钥验证 ID Token。
 func (f *loginFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Body != nil {
-		defer r.Body.Close()
+		defer func() {
+			if err := r.Body.Close(); err != nil {
+				f.t.Errorf("关闭登录测试请求体: %v", err)
+			}
+		}()
 	}
 	var body any
 	switch r.URL.String() {
@@ -207,9 +217,18 @@ func (*loginStore) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.Pro
 func (s *loginStore) ProcessHook(redis.ProcessHook) redis.ProcessHook {
 	return func(_ context.Context, cmd redis.Cmder) error {
 		args := cmd.Args()
-		key := args[1].(string)
+		if len(args) < 2 {
+			return errors.New("missing Redis command argument")
+		}
+		key, ok := args[1].(string)
+		if !ok {
+			return fmt.Errorf("unexpected Redis argument type: %T", args[1])
+		}
 		switch cmd.Name() {
 		case "set":
+			if len(args) < 3 {
+				return errors.New("missing Redis value")
+			}
 			if s.writeErr != nil {
 				return s.writeErr
 			}
@@ -219,7 +238,11 @@ func (s *loginStore) ProcessHook(redis.ProcessHook) redis.ProcessHook {
 			if !ok {
 				return redis.Nil
 			}
-			cmd.(*redis.StringCmd).SetVal(value)
+			result, ok := cmd.(*redis.StringCmd)
+			if !ok {
+				return fmt.Errorf("unexpected Redis read command: %T", cmd)
+			}
+			result.SetVal(value)
 			if cmd.Name() == "getdel" {
 				delete(s.values, key)
 			}
@@ -230,13 +253,20 @@ func (s *loginStore) ProcessHook(redis.ProcessHook) redis.ProcessHook {
 			if len(args) != 5 {
 				return errors.New("unexpected Redis script")
 			}
-			key = args[3].(string)
+			result, ok := cmd.(*redis.Cmd)
+			if !ok {
+				return fmt.Errorf("unexpected Redis script command: %T", cmd)
+			}
+			key, ok = args[3].(string)
+			if !ok {
+				return fmt.Errorf("unexpected Redis script key type: %T", args[3])
+			}
 			var removed int64
 			if s.values[key] == args[4] {
 				delete(s.values, key)
 				removed = 1
 			}
-			cmd.(*redis.Cmd).SetVal(removed)
+			result.SetVal(removed)
 		default:
 			return fmt.Errorf("unexpected Redis command: %s", cmd.Name())
 		}

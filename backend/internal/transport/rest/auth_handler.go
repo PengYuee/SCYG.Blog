@@ -56,76 +56,95 @@ func returnPage(raw string) string {
 	return target.String()
 }
 
-// Login 通过生成的 Gin 适配器取得当前请求，设置一次性浏览器绑定。
-func (h *loginHandler) Login(ctx context.Context, req generated.LoginRequestObject) (generated.LoginResponseObject, error) {
+// 生成的适配器传入 Gin 上下文。服务使用 HTTP 请求的取消信号和认证主体。
+func browserRequest(ctx context.Context) (*gin.Context, context.Context, error) {
 	c, ok := ctx.(*gin.Context)
-	if !ok {
-		return nil, errors.New("登录请求上下文无效")
+	if !ok || c == nil || c.Request == nil {
+		return nil, nil, errors.New("认证请求上下文无效")
+	}
+	return c, c.Request.Context(), nil
+}
+
+// Login 设置一次性浏览器绑定，失败时不启动跳转。
+func (h *loginHandler) Login(ctx context.Context, req generated.LoginRequestObject) (generated.LoginResponseObject, error) {
+	c, request, err := browserRequest(ctx)
+	if err != nil {
+		return nil, err
 	}
 	page := "/"
 	if req.Params.ReturnTo != nil {
 		page = returnPage(*req.Params.ReturnTo)
 	}
-	attempt, err := h.service.Begin(c.Request.Context(), page)
+	return h.startLogin(request, c, page), nil
+}
+
+func (h *loginHandler) startLogin(ctx context.Context, c *gin.Context, page string) generated.LoginResponseObject {
+	attempt, err := h.service.Begin(ctx, page)
 	if err != nil {
-		authProblem(c, http.StatusServiceUnavailable, "统一登录暂不可用")
-		return nil, nil
+		problem := authProblemBody(ctx, c.Request.URL.Path, http.StatusServiceUnavailable, "统一登录暂不可用")
+		return generated.Login503ApplicationProblemPlusJSONResponse{
+			AuthUnavailableApplicationProblemPlusJSONResponse: generated.AuthUnavailableApplicationProblemPlusJSONResponse(problem),
+		}
 	}
 	writeCookie(c, pendingName(attempt.State), attempt.Binding, int(auth.PendingTTL/time.Second))
-	return generated.Login303Response{Headers: generated.Login303ResponseHeaders{Location: attempt.Location}}, nil
+	return generated.Login303Response{Headers: generated.Login303ResponseHeaders{Location: attempt.Location}}
 }
 
 func callbackRedirect(location string) generated.AuthCallback303Response {
 	return generated.AuthCallback303Response{Headers: generated.AuthCallback303ResponseHeaders{Location: location}}
 }
 
-func callbackFailure(c *gin.Context, stage, result string) generated.AuthCallback303Response {
-	c.Request = c.Request.WithContext(observability.WithLoginFailure(c.Request.Context(), stage, result))
+func callbackFailure(ctx context.Context, c *gin.Context, stage, result string) generated.AuthCallback303Response {
+	c.Request = c.Request.WithContext(observability.WithLoginFailure(ctx, stage, result))
 	return callbackRedirect("/login?error=" + result)
 }
 
 // AuthCallback 只在回调关联、换码、准入和本地会话全部完成后安装 Cookie。
 func (h *loginHandler) AuthCallback(ctx context.Context, _ generated.AuthCallbackRequestObject) (generated.AuthCallbackResponseObject, error) {
-	c, ok := ctx.(*gin.Context)
-	if !ok {
-		return nil, errors.New("登录回调上下文无效")
+	c, request, err := browserRequest(ctx)
+	if err != nil {
+		return nil, err
 	}
+	return h.completeLogin(request, c), nil
+}
+
+// 已识别的回调失败也以 303 返回登录页，不交给通用的 500 处理器。
+func (h *loginHandler) completeLogin(ctx context.Context, c *gin.Context) generated.AuthCallback303Response {
 	query, err := url.ParseQuery(c.Request.URL.RawQuery)
 	if err != nil || len(query["state"]) != 1 || query.Get("state") == "" {
-		return callbackFailure(c, "callback_query", "invalid"), nil
+		return callbackFailure(ctx, c, "callback_query", "invalid")
 	}
 	name := pendingName(query.Get("state"))
 	cookie, err := c.Request.Cookie(name)
 	if err != nil || cookie.Value == "" {
-		return callbackFailure(c, "callback_binding", "invalid"), nil
+		return callbackFailure(ctx, c, "callback_binding", "invalid")
 	}
 	writeCookie(c, name, "", -1)
-	result, err := h.service.Complete(c.Request.Context(), query, cookie.Value)
+	result, err := h.service.Complete(ctx, query, cookie.Value)
 	switch {
 	case errors.Is(err, auth.ErrInvalidCallback):
-		return callbackFailure(c, "callback_complete", "invalid"), nil
+		return callbackFailure(ctx, c, "callback_complete", "invalid")
 	case errors.Is(err, auth.ErrDenied):
-		return callbackFailure(c, "callback_complete", "denied"), nil
+		return callbackFailure(ctx, c, "callback_complete", "denied")
 	case errors.Is(err, auth.ErrExchangeFailed):
-		return callbackFailure(c, "callback_complete", "exchange"), nil
+		return callbackFailure(ctx, c, "callback_complete", "exchange")
 	case err != nil:
-		return callbackFailure(c, "callback_complete", "unavailable"), nil
+		return callbackFailure(ctx, c, "callback_complete", "unavailable")
 	}
-	if err := h.endLocal(c); err != nil {
+	if err := h.endLocal(ctx, c.Request); err != nil {
 		// 新用户关联和会话已保存，旧会话清理失败不撤销新登录。
-		c.Request = c.Request.WithContext(observability.WithLoginFailure(c.Request.Context(), "old_session_cleanup", "failed"))
+		c.Request = c.Request.WithContext(observability.WithLoginFailure(ctx, "old_session_cleanup", "failed"))
 	}
 	installSession(c, result.SessionID, h.maxAge)
-	return callbackRedirect(returnPage(result.ReturnTo)), nil
+	return callbackRedirect(returnPage(result.ReturnTo))
 }
 
 // GetSession 使用本次中间件已认证的主体，不再次内省。
 func (h *loginHandler) GetSession(ctx context.Context, _ generated.GetSessionRequestObject) (generated.GetSessionResponseObject, error) {
-	c, ok := ctx.(*gin.Context)
-	if !ok {
-		return nil, errors.New("会话请求上下文无效")
+	_, request, err := browserRequest(ctx)
+	if err != nil {
+		return nil, err
 	}
-	request := c.Request.Context()
 	p, ok := auth.PrincipalFromContext(request)
 	if !ok {
 		return nil, auth.ErrNoSession
@@ -139,27 +158,31 @@ func (h *loginHandler) GetSession(ctx context.Context, _ generated.GetSessionReq
 
 // Logout 清除旧代次并交给浏览器继续退出，不把本地退出当作全局成功。
 func (h *loginHandler) Logout(ctx context.Context, _ generated.LogoutRequestObject) (generated.LogoutResponseObject, error) {
-	c, ok := ctx.(*gin.Context)
-	if !ok {
-		return nil, errors.New("退出请求上下文无效")
+	c, request, err := browserRequest(ctx)
+	if err != nil {
+		return nil, err
 	}
 	clearSessions(c, true)
-	localErr := h.endLocal(c)
-	location, err := h.service.LogoutURL(c.Request.Context())
+	return h.logoutResponse(request, c.Request), nil
+}
+
+func (h *loginHandler) logoutResponse(ctx context.Context, r *http.Request) generated.LogoutResponseObject {
+	localErr := h.endLocal(ctx, r)
+	location, err := h.service.LogoutURL(ctx)
 	if err != nil {
-		authProblem(c, http.StatusServiceUnavailable, "已清除本站凭证，未能发起统一退出")
-		return nil, nil
+		problem := authProblemBody(ctx, r.URL.Path, http.StatusServiceUnavailable, "已清除本站凭证，未能发起统一退出")
+		return generated.Logout503ApplicationProblemPlusJSONResponse(problem)
 	}
 	if localErr != nil {
 		// Redis 删除未确认，仍须引导浏览器结束 IAM 会话。
-		return generated.Logout503JSONResponse{LogoutURL: location}, nil
+		return generated.Logout503JSONResponse{LogoutURL: location}
 	}
-	return generated.Logout200JSONResponse{LogoutURL: location}, nil
+	return generated.Logout200JSONResponse{LogoutURL: location}
 }
 
-func (h *loginHandler) endLocal(c *gin.Context) error {
-	if cookie := currentSession(c.Request); cookie != nil {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+func (h *loginHandler) endLocal(ctx context.Context, r *http.Request) error {
+	if cookie := currentSession(r); cookie != nil {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		if err := h.service.End(ctx, cookie.Value); err != nil {
 			return errors.New("本站旧会话删除失败")
