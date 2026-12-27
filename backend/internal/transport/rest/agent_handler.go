@@ -18,6 +18,7 @@ import (
 	identityauth "github.com/PengYuee/SCYG.Blog/backend/internal/modules/identity/auth"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/authentication"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/config"
+	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/observability"
 	"github.com/PengYuee/SCYG.Blog/backend/internal/platform/publicsearch"
 )
 
@@ -80,6 +81,19 @@ func agentAuthorized(ctx *gin.Context, run *pb.Run) bool {
 		return false
 	}
 	return true
+}
+
+func agentRunAccessContext(ctx context.Context, run *pb.Run) context.Context {
+	switch run.ContentScope {
+	case pb.ContentScope_CONTENT_SCOPE_AUTHOR:
+		return observability.WithAgentRun(ctx, run.RunId, "author")
+	case pb.ContentScope_CONTENT_SCOPE_PUBLIC:
+		return observability.WithAgentRun(ctx, run.RunId, "public")
+	case pb.ContentScope_CONTENT_SCOPE_UNSPECIFIED:
+		return ctx
+	default:
+		return ctx
+	}
 }
 
 func agentBadRequest(ctx *gin.Context) {
@@ -258,6 +272,9 @@ func (h agentHandler) respond(ctx *gin.Context, httpStatus int, run *pb.Run, err
 		return
 	}
 	ctx.JSON(httpStatus, value)
+	if !ctx.IsAborted() {
+		ctx.Request = ctx.Request.WithContext(agentRunAccessContext(ctx.Request.Context(), run))
+	}
 }
 
 func mapAgentRun(run *pb.Run) gin.H {

@@ -19,6 +19,7 @@ type Options struct {
 
 type rawConfig struct {
 	App           rawApp           `mapstructure:"app"`
+	Log           LogFile          `mapstructure:"log"`
 	Telemetry     rawTelemetry     `mapstructure:"telemetry"`
 	Database      rawDatabase      `mapstructure:"database"`
 	HTTP          rawHTTP          `mapstructure:"http"`
@@ -87,6 +88,7 @@ func Load(options Options) (Config, error) {
 	instance.SetEnvPrefix("SCYG")
 	instance.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	keys := [...]string{
+		"log.root", "log.max_bytes", "log.max_total_bytes", "log.max_age", "log.auto_clean",
 		"app.env", "app.log_level", "http.host", "http.port", "http.read_header_timeout", "http.read_timeout",
 		"http.write_timeout", "http.idle_timeout", "http.shutdown_timeout", "http.trusted_proxies", "http.cors_allowed_origins",
 		"database.dsn", "database.max_open_conns", "database.max_idle_conns", "database.conn_max_lifetime", "docs.enabled", "telemetry.otlp_endpoint",
@@ -132,6 +134,8 @@ func Load(options Options) (Config, error) {
 
 func setDefaults(instance *viper.Viper) {
 	defaults := map[string]any{
+		"log.root": "", "log.max_bytes": 50_000_000, "log.max_total_bytes": 500_000_000,
+		"log.max_age": "168h", "log.auto_clean": true,
 		"app.env": "development", "app.log_level": "info", "http.host": "0.0.0.0", "http.port": 8080,
 		"http.read_header_timeout": "5s", "http.read_timeout": "15s", "http.write_timeout": "15s", "http.idle_timeout": "60s", "http.shutdown_timeout": "10s",
 		"http.trusted_proxies": []string{}, "http.cors_allowed_origins": []string{"http://localhost:5173"},

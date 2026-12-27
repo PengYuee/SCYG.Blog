@@ -36,14 +36,20 @@ func Test_Logger_production_serializes_error_and_correlation_fields_without_secr
 	if len(lines) != 2 {
 		t.Fatalf("lines=%d output=%s", len(lines), output.String())
 	}
-	var record map[string]json.RawMessage
+	var record map[string]string
 	if decodeErr := json.Unmarshal(lines[0], &record); decodeErr != nil {
 		t.Fatalf("json log: %v", decodeErr)
 	}
-	for _, key := range []string{"request_id", "correlation_id", "causation_id", "level", "msg"} {
-		if _, ok := record[key]; !ok {
-			t.Fatalf("missing key %q in %s", key, lines[0])
+	for key, want := range map[string]string{
+		"request_id": "req-1", "correlation_id": "corr-1", "causation_id": "cause-1",
+		"level": "ERROR", "message": "operation.failed", "log_type": "application", "service_name": "blog-backend",
+	} {
+		if record[key] != want {
+			t.Fatalf("%s=%q, want %q", key, record[key], want)
 		}
+	}
+	if _, legacy := record["msg"]; legacy {
+		t.Fatal("JSON contains both legacy msg and message")
 	}
 	if !bytes.Contains(lines[1], []byte(`"error"`)) {
 		t.Fatalf("error not serialized: %s", lines[1])

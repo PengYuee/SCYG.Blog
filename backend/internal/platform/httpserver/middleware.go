@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,10 +16,12 @@ import (
 )
 
 const (
-	methodKey   = "method"
-	pathKey     = "path"
-	statusKey   = "status"
-	durationKey = "duration"
+	methodKey    = "method"
+	pathKey      = "path"
+	statusKey    = "status_code"
+	durationKey  = "duration_ms"
+	clientIPKey  = "client_ip"
+	userAgentKey = "user_agent"
 )
 
 func requestID() gin.HandlerFunc {
@@ -60,7 +63,7 @@ func recovery(logger *slog.Logger) gin.HandlerFunc {
 		defer func() {
 			ctx.Writer = original
 			if recovered := recover(); recovered != nil {
-				attrs := append(observability.ContextAttrs(ctx.Request.Context()), slog.String(methodKey, ctx.Request.Method), slog.String(pathKey, ctx.Request.URL.Path))
+				attrs := append(observability.ContextAttrs(ctx.Request.Context()), slog.String(methodKey, ctx.Request.Method), slog.String(pathKey, logPath(ctx.Request.URL.Path)))
 				logger.LogAttrs(ctx.Request.Context(), slog.LevelError, "http.panic_recovered", attrs...)
 				ctx.Abort()
 				if transaction.reset() {
@@ -92,11 +95,33 @@ func accessLog(logger *slog.Logger) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		started := time.Now()
 		ctx.Next()
+		elapsed := time.Since(started)
+		status := ctx.Writer.Status()
+		level := slog.LevelInfo
+		switch {
+		case status >= http.StatusInternalServerError:
+			level = slog.LevelError
+		case status >= http.StatusBadRequest:
+			level = slog.LevelWarn
+		}
+		agent := ctx.Request.UserAgent()
+		if len(agent) > 512 || observability.SensitiveHTTPValue(agent) {
+			agent = "[REDACTED]"
+		}
 		attrs := append(observability.ContextAttrs(ctx.Request.Context()),
-			slog.String(methodKey, ctx.Request.Method), slog.String(pathKey, ctx.Request.URL.Path),
-			slog.Int(statusKey, ctx.Writer.Status()), slog.Duration(durationKey, time.Since(started)))
-		logger.LogAttrs(ctx.Request.Context(), slog.LevelInfo, "http.request", attrs...)
+			slog.String(methodKey, ctx.Request.Method), slog.String(pathKey, logPath(ctx.Request.URL.Path)),
+			slog.Int(statusKey, status), slog.Float64(durationKey, float64(elapsed)/float64(time.Millisecond)),
+			slog.String(clientIPKey, ctx.ClientIP()), slog.String(userAgentKey, agent))
+		logger.LogAttrs(ctx.Request.Context(), level, observability.AccessMessage, attrs...)
 	}
+}
+
+// URL.Path 已排除查询串；解码后的路径仍可能夹带邮箱或凭据。
+func logPath(path string) string {
+	if strings.ContainsAny(path, "?;") || observability.SensitiveHTTPValue(path) {
+		return "/[REDACTED]"
+	}
+	return path
 }
 
 func securityHeaders() gin.HandlerFunc {

@@ -109,6 +109,8 @@ docker compose -f infrastructure/apisix/compose.yaml logs --tail 30 apisix
 
 联合部署去掉 `-f infrastructure/apisix/compose.yaml`。第一条请求应返回 `200` 和 `X-Request-ID: gateway-check`，空列表也有效；第二条应返回 `404`。Blog 的 `/live`、`/ready`、`/docs`、`/openapi.yaml` 以及 Agent 健康接口均不作为业务路由。
 
+对照访问日志时，网关标准输出中的 `requestId` 对应 Blog 的 `request_id`。本机 `development` 可在启动 Blog 前设置工作区外的绝对路径 `SCYG_LOG_ROOT`；保留控制台文本，同时把访问记录写入 `blog-backend` 子目录。分卷与清理参数见[配置模板](../../backend/config.example.yaml)的 `log` 段。网关与后端不记录查询串；疑似凭据的编号不写入日志，超长或疑似敏感的 `User-Agent` 会被遮盖。
+
 | 现象 | 检查 |
 | --- | --- |
 | 网关不健康 | 容器健康检查请求内部 [Status API](https://apisix.apache.org/docs/apisix/status-api/)。检查启动日志、文件挂载、上游变量及文件末尾 `#END`。 |

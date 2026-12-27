@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"log/slog"
+	"strings"
 )
 
 type contextKey uint8
@@ -14,6 +15,10 @@ const (
 	causationIDKey              = "causation_id"
 	traceIDKey                  = "trace_id"
 	spanIDKey                   = "span_id"
+	runIDKey                    = "run_id"
+	contentScopeKey             = "content_scope"
+	sseHasCursorKey             = "sse_has_cursor"
+	sseEndReasonKey             = "sse_end_reason"
 )
 
 // RequestFields are stable identifiers propagated across request logs.
@@ -35,8 +40,54 @@ type TraceFields struct {
 }
 
 type fields struct {
-	request RequestFields
-	trace   TraceFields
+	request      RequestFields
+	trace        TraceFields
+	runID        string
+	contentScope string
+	sseHasCursor bool
+	sseEndReason string
+}
+
+// WithAgentRun 仅在 Agent 已验证所有者且 Blog 已核对内容范围后调用。
+// 标识只接受 Agent 的生成格式，不影响业务允许的标识。
+func WithAgentRun(ctx context.Context, runID, contentScope string) context.Context {
+	if (contentScope != "author" && contentScope != "public") || !generatedAgentRunID(runID) {
+		return ctx
+	}
+	current := fieldsFromContext(ctx)
+	current.contentScope = contentScope
+	current.runID = runID
+	return context.WithValue(ctx, fieldsKey, current)
+}
+
+func generatedAgentRunID(id string) bool {
+	suffix, ok := strings.CutPrefix(id, "run_")
+	if !ok || len(suffix) != 32 {
+		return false
+	}
+	for i := range len(suffix) {
+		b := suffix[i]
+		if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// WithAgentSSE 附加已核验订阅的游标有无和连接结束原因，不记录原始游标。
+func WithAgentSSE(ctx context.Context, hasCursor bool, endReason string) context.Context {
+	current := fieldsFromContext(ctx)
+	if current.contentScope == "" {
+		return ctx
+	}
+	switch endReason {
+	case "upstream_eof", "client_closed", "idle_timeout", "upstream_error", "write_error", "lease_lost", "setup_failed":
+		current.sseHasCursor = hasCursor
+		current.sseEndReason = endReason
+		return context.WithValue(ctx, fieldsKey, current)
+	default:
+		return ctx
+	}
 }
 
 // WithRequestFields returns a context containing immutable request identifiers.
@@ -62,11 +113,32 @@ func ContextAttrs(ctx context.Context) []slog.Attr {
 	}
 	attrs := make([]slog.Attr, 0, len(candidates))
 	for _, attr := range candidates {
-		if attr.Value.String() != "" {
+		if attr.Value.String() != "" && !SensitiveHTTPValue(attr.Value.String()) {
 			attrs = append(attrs, attr)
 		}
 	}
+	if current.runID != "" {
+		attrs = append(attrs, slog.String(runIDKey, current.runID))
+	}
+	if current.contentScope != "" {
+		attrs = append(attrs, slog.String(contentScopeKey, current.contentScope))
+	}
+	if current.sseEndReason != "" {
+		attrs = append(attrs, slog.Bool(sseHasCursorKey, current.sseHasCursor), slog.String(sseEndReasonKey, current.sseEndReason))
+	}
 	return attrs
+}
+
+// SensitiveHTTPValue 筛掉可能出现在请求编号、路径或客户端标识中的邮箱和凭据。
+// 只影响日志，不替换 HTTP 协议传递的原值。
+func SensitiveHTTPValue(value string) bool {
+	lower := strings.ToLower(value)
+	for _, marker := range []string{"@", "bearer", "basic ", "cookie", "password", "secret", "token", "api_key", "api-key", "apikey", "authorization"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return strings.Contains(lower, "eyj") && strings.Count(value, ".") >= 2
 }
 
 // RequestIDFromContext returns the trusted inbound request identifier when present.

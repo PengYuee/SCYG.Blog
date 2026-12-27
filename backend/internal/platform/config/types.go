@@ -52,6 +52,20 @@ func (app App) Environment() Environment { return app.environment }
 // LogLevel returns the validated structured logging threshold.
 func (app App) LogLevel() LogLevel { return app.logLevel }
 
+// LogFile 控制开发机的访问日志文件，不改变生产环境的标准错误输出。
+type LogFile struct {
+	// Root 是工作区外的绝对路径，空值关闭文件输出。
+	Root string `mapstructure:"root"`
+	// MaxBytes 是每个分卷的字节上限。
+	MaxBytes int64 `mapstructure:"max_bytes"`
+	// MaxTotalBytes 是本服务全部分卷的字节预算。
+	MaxTotalBytes int64 `mapstructure:"max_total_bytes"`
+	// MaxAge 是历史分卷的保留时间。
+	MaxAge time.Duration `mapstructure:"max_age"`
+	// AutoClean 允许按时间和容量清理历史分卷。
+	AutoClean bool `mapstructure:"auto_clean"`
+}
+
 // HTTP is an immutable HTTP server configuration value.
 type HTTP struct {
 	host               string
@@ -129,6 +143,7 @@ func (telemetry Telemetry) OTLPEndpoint() string { return telemetry.otlpEndpoint
 // Config is an immutable, validated startup configuration value.
 type Config struct {
 	app           App
+	logFile       LogFile
 	telemetry     Telemetry
 	database      Database
 	http          HTTP
@@ -142,6 +157,9 @@ type Config struct {
 
 // App returns immutable application settings.
 func (config Config) App() App { return config.app }
+
+// LogFile 返回当前进程的本机日志文件配置副本。
+func (config Config) LogFile() LogFile { return config.logFile }
 
 // HTTP returns immutable HTTP settings.
 func (config Config) HTTP() HTTP { return config.http }

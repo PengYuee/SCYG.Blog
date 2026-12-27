@@ -36,13 +36,28 @@ nginx_config:
     access_log_format_escape: json
     access_log_format: >-
       {"time":"$time_iso8601","requestId":"$log_request_id",
-      "clientIp":"$remote_addr","method":"$request_method","path":"$uri",
+      "clientIp":"$remote_addr","userAgent":"$log_user_agent",
+      "method":"$request_method","path":"$log_path",
       "status":$status,"requestTime":$request_time,"upstream":"$upstream_addr",
       "upstreamStatus":"$upstream_status","upstreamTime":"$upstream_response_time"}
   http_configuration_snippet: |
-    map $sent_http_x_request_id $log_request_id {
+    map $sent_http_x_request_id $response_request_id {
       ""      $apisix_request_id;
       default $sent_http_x_request_id;
+    }
+    # 仅约束写入日志的值，不改请求头、转发或响应。
+    map $response_request_id $log_request_id {
+      default "";
+      "~*(eyJ[^.]+\.[^.]+\.|bearer|cookie|password|secret|token|api[_-]?key|authorization)" "";
+      "~^[A-Za-z0-9._~-]{1,128}$" $response_request_id;
+    }
+    map $http_user_agent $log_user_agent {
+      default $http_user_agent;
+      "~*(@|bearer|basic\s|cookie|password|secret|token|api[_-]?key|authorization|eyJ[^.]+\.[^.]+\.|^.{513})" "[REDACTED]";
+    }
+    map $uri $log_path {
+      default $uri;
+      "~*(@|[?;]|bearer|basic\s|cookie|password|secret|token|api[_-]?key|authorization|eyJ[^.]+\.[^.]+\.)" "/[REDACTED]";
     }
   http_server_configuration_snippet: |
     proxy_request_buffering off;

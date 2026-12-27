@@ -31,6 +31,8 @@ type MountRoutes func(*gin.Engine) error
 type Options struct {
 	// Logger receives structured request and lifecycle records.
 	Logger *slog.Logger
+	// AccessLogger 仅用于最终 HTTP 访问记录；为空时复用 Logger。
+	AccessLogger *slog.Logger
 	// Mount installs routes while the composition root owns their selection.
 	Mount MountRoutes
 	// HTTP supplies validated immutable server settings.
@@ -74,7 +76,11 @@ func New(options Options) (*Server, error) {
 	if uploadRequestBytes == 0 {
 		uploadRequestBytes = MaxArticleImageUploadRequestBytes
 	}
-	engine.Use(requestID(), securityHeaders(), recovery(options.Logger), accessLog(options.Logger), cors(options.HTTP.CORSAllowedOrigins()), requestLimit(MaxRequestBodyBytes, uploadRequestBytes, options.AgentRequestTooLarge))
+	if options.AccessLogger == nil {
+		options.AccessLogger = options.Logger
+	}
+	// 在 recovery 提交最终响应后再记访问日志，包括可恢复的 500。
+	engine.Use(requestID(), securityHeaders(), accessLog(options.AccessLogger), recovery(options.Logger), cors(options.HTTP.CORSAllowedOrigins()), requestLimit(MaxRequestBodyBytes, uploadRequestBytes, options.AgentRequestTooLarge))
 	if err := options.Mount(engine); err != nil {
 		return nil, fmt.Errorf("mount routes: %w", err)
 	}

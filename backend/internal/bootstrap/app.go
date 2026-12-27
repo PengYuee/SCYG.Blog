@@ -16,10 +16,11 @@ import (
 type App struct {
 	config config.Config
 	// logger 复用组合根创建的结构化日志器。
-	logger *slog.Logger
-	health *observability.Health
-	server HTTPServer
-	agent  *agentIntegration
+	logger     *slog.Logger
+	accessFile *observability.RollingFile
+	health     *observability.Health
+	server     HTTPServer
+	agent      *agentIntegration
 	// worker 在 HTTP ready 前启动，并在数据库关闭前停止。
 	worker       CleanupWorker
 	telemetry    Telemetry
@@ -121,7 +122,7 @@ func (app *App) cleanupStartFailure(ctx context.Context, root error, cleanupHTTP
 	telemetryContext, cancelTelemetry := context.WithTimeout(context.WithoutCancel(ctx), app.config.HTTP().ShutdownTimeout())
 	telemetryErr := app.telemetry.Shutdown(telemetryContext)
 	cancelTelemetry()
-	app.shutdownErr = errors.Join(app.shutdownErr, databaseErr, telemetryErr)
+	app.shutdownErr = errors.Join(app.shutdownErr, databaseErr, telemetryErr, app.closeAccessFile())
 	app.stopped = true
 	return app.shutdownErr
 }
@@ -238,7 +239,7 @@ func (app *App) Shutdown(ctx context.Context) error {
 	if telemetryErr == nil {
 		app.observer.TelemetryClosed()
 	}
-	err := errors.Join(httpErr, workerErr, clientErr, databaseErr, telemetryErr)
+	err := errors.Join(httpErr, workerErr, clientErr, databaseErr, telemetryErr, app.closeAccessFile())
 	app.mutex.Lock()
 	app.shutdownErr = err
 	app.shuttingDown = false

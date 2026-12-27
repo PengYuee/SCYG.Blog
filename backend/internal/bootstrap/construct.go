@@ -284,15 +284,14 @@ func New(ctx context.Context, options Options, dependencies Dependencies) (*App,
 	if integration != nil {
 		agentLimitWriter = rest.AgentRequestTooLarge
 	}
-	server, err := dependencies.NewHTTP(httpserver.Options{Logger: logger, Mount: mount, HTTP: cfg.HTTP(), ArticleImages: imageConfig, AgentRequestTooLarge: agentLimitWriter})
+	httpOptions := httpserver.Options{Logger: logger, Mount: mount, HTTP: cfg.HTTP(), ArticleImages: imageConfig, AgentRequestTooLarge: agentLimitWriter}
+	server, accessFile, err := dependencies.newHTTPWithAccessLog(cfg, httpOptions)
 	if err != nil {
 		return nil, fail(ctx, fmt.Errorf("构造 HTTP: %w", err))
 	}
-	if nilLike(server) {
-		return nil, fail(ctx, errors.New("HTTP 构造器返回空结果"))
-	}
 	app := newApp(ctx, cfg, logger, health, server, worker, telemetry, &databaseWithStorage{Database: db, storage: imageFilesystem, indexPublisher: indexPublisher}, options.LifecycleObserver)
 	app.agent = integration
+	app.accessFile = accessFile
 	return app, nil
 }
 

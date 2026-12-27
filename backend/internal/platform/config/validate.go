@@ -47,7 +47,34 @@ func validate(raw rawConfig) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{app: App{environment: environment, logLevel: level}, http: HTTP{host: raw.HTTP.Host, port: raw.HTTP.Port, readHeaderTimeout: raw.HTTP.ReadHeaderTimeout, readTimeout: raw.HTTP.ReadTimeout, writeTimeout: raw.HTTP.WriteTimeout, idleTimeout: raw.HTTP.IdleTimeout, shutdownTimeout: raw.HTTP.ShutdownTimeout, trustedProxies: append([]string(nil), raw.HTTP.TrustedProxies...), corsAllowedOrigins: append([]string(nil), raw.HTTP.CORSAllowedOrigins...)}, database: Database{dsn: DSN{value: raw.Database.DSN}, maxOpenConns: raw.Database.MaxOpenConns, maxIdleConns: raw.Database.MaxIdleConns, connMaxLifetime: raw.Database.ConnMaxLifetime}, docs: Docs{enabled: raw.Docs.Enabled}, telemetry: Telemetry{otlpEndpoint: raw.Telemetry.OTLPEndpoint}, auth: auth, articleImages: articleImages, agent: agent, publicSearch: publicSearch, articleIndex: articleIndex}, nil
+	if environment != EnvironmentDevelopment {
+		raw.Log.Root = ""
+	}
+	if raw.Log.Root != "" {
+		if !filepath.IsAbs(raw.Log.Root) {
+			return Config{}, invalid("log.root", "必须为绝对路径")
+		}
+		if raw.Log.MaxBytes <= 0 || raw.Log.MaxTotalBytes < raw.Log.MaxBytes || raw.Log.MaxAge <= 0 {
+			return Config{}, invalid("log", "文件大小、保留时间必须为正，总容量不能小于单卷大小")
+		}
+	}
+	return Config{
+		app:     App{environment: environment, logLevel: level},
+		logFile: raw.Log,
+		http: HTTP{
+			host: raw.HTTP.Host, port: raw.HTTP.Port,
+			readHeaderTimeout: raw.HTTP.ReadHeaderTimeout, readTimeout: raw.HTTP.ReadTimeout,
+			writeTimeout: raw.HTTP.WriteTimeout, idleTimeout: raw.HTTP.IdleTimeout, shutdownTimeout: raw.HTTP.ShutdownTimeout,
+			trustedProxies:     slices.Clone(raw.HTTP.TrustedProxies),
+			corsAllowedOrigins: slices.Clone(raw.HTTP.CORSAllowedOrigins),
+		},
+		database: Database{
+			dsn: DSN{value: raw.Database.DSN}, connMaxLifetime: raw.Database.ConnMaxLifetime,
+			maxOpenConns: raw.Database.MaxOpenConns, maxIdleConns: raw.Database.MaxIdleConns,
+		},
+		docs: Docs{enabled: raw.Docs.Enabled}, telemetry: Telemetry{otlpEndpoint: raw.Telemetry.OTLPEndpoint},
+		auth: auth, articleImages: articleImages, agent: agent, publicSearch: publicSearch, articleIndex: articleIndex,
+	}, nil
 }
 
 func validateHTTP(raw rawHTTP) error {

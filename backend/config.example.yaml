@@ -4,6 +4,14 @@ app:
   # 结构化日志级别：debug、info、warn 或 error。
   log_level: info
 
+# 仅 development：通过 SCYG_LOG_ROOT 指定工作区外的日志根目录。
+log:
+  root: ""
+  max_bytes: 50000000
+  max_total_bytes: 500000000
+  max_age: 168h
+  auto_clean: true
+
 # HTTP 服务监听、超时与来源限制。
 http:
   host: 127.0.0.1

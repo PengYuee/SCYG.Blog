@@ -23,6 +23,7 @@ func Test_Config_defaults_file_environment_precedence(t *testing.T) {
 	}
 	t.Setenv("SCYG_HTTP_HOST", "env-host")
 	t.Setenv("SCYG_DATABASE_DSN", "postgres://env:"+secretSentinel+"@localhost:5432/blog?sslmode=disable")
+	t.Setenv("SCYG_LOG_ROOT", t.TempDir())
 
 	// When
 	cfg, err := config.Load(config.Options{File: path})
@@ -36,6 +37,9 @@ func Test_Config_defaults_file_environment_precedence(t *testing.T) {
 	if cfg.App().Environment() != config.EnvironmentProduction || cfg.App().LogLevel() != config.LogLevelWarn {
 		t.Fatalf("unexpected app config: %+v", cfg.App())
 	}
+	if cfg.LogFile().Root != "" {
+		t.Fatal("production must not also write development log files")
+	}
 	if cfg.Database().DSN().String() != "[REDACTED]" {
 		t.Fatalf("dsn String leaked: %s", cfg.Database().DSN().String())
 	}
@@ -46,13 +50,35 @@ func Test_Config_defaults_file_environment_precedence(t *testing.T) {
 
 func Test_Config_defaults_apply_without_optional_file(t *testing.T) {
 	// Given / When
-	cfg, err := config.Load(config.Options{})
+	cfg, err := config.Load(config.Options{DisableEnvironment: true})
 	// Then
 	if err != nil {
 		t.Fatalf("load defaults: %v", err)
 	}
 	if cfg.HTTP().Port() != 8080 || cfg.HTTP().ReadTimeout() != 15*time.Second {
 		t.Fatalf("unexpected defaults: %+v", cfg.HTTP())
+	}
+	want := config.LogFile{MaxBytes: 50_000_000, MaxTotalBytes: 500_000_000, MaxAge: 168 * time.Hour, AutoClean: true}
+	if cfg.LogFile() != want {
+		t.Fatalf("unexpected log defaults: %+v", cfg.LogFile())
+	}
+}
+
+func Test_Config_log_file_environment_overrides_yaml(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "config.yaml")
+	if err := os.WriteFile(path, []byte("log:\n  max_bytes: 1000\n  max_total_bytes: 3000\n  max_age: 24h\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SCYG_LOG_ROOT", root)
+	t.Setenv("SCYG_LOG_MAX_BYTES", "2000")
+	t.Setenv("SCYG_LOG_AUTO_CLEAN", "false")
+
+	cfg, err := config.Load(config.Options{File: path})
+
+	want := config.LogFile{Root: root, MaxBytes: 2000, MaxTotalBytes: 3000, MaxAge: 24 * time.Hour, AutoClean: false}
+	if err != nil || cfg.LogFile() != want {
+		t.Fatalf("log=%+v, want %+v, err=%v", cfg.LogFile(), want, err)
 	}
 }
 
@@ -61,6 +87,7 @@ func Test_Config_invalid_values_fail_in_stable_order_without_secrets(t *testing.
 		{"dsn", "SCYG_DATABASE_DSN", "postgres://user:" + secretSentinel + "@", "database.dsn"},
 		{"proxy", "SCYG_HTTP_TRUSTED_PROXIES", "not-a-proxy", "http.trusted_proxies"},
 		{"log level", "SCYG_APP_LOG_LEVEL", "verbose", "app.log_level"},
+		{"relative log root", "SCYG_LOG_ROOT", "relative/logs", "log.root"},
 		{"duration", "SCYG_HTTP_READ_TIMEOUT", "0s", "http.read_timeout"},
 	}
 	for _, tt := range tests {

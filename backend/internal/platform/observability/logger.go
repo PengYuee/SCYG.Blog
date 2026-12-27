@@ -9,7 +9,17 @@ import (
 	"strings"
 )
 
-const errorKey = "error"
+const (
+	errorKey     = "error"
+	serviceKey   = "service_name"
+	versionKey   = "service_version"
+	messageKey   = "message"
+	logTypeKey   = "log_type"
+	timestampKey = "timestamp"
+
+	// AccessMessage 是 HTTP 访问记录的事件名，与异常等应用事件分开。
+	AccessMessage = "http.request"
+)
 
 // OptionsError reports an invalid observability constructor option.
 type OptionsError struct {
@@ -47,11 +57,50 @@ func NewLogger(options LoggerOptions) (*slog.Logger, error) {
 	if err != nil {
 		return nil, err
 	}
-	handlerOptions := &slog.HandlerOptions{Level: level, ReplaceAttr: redactAttr}
 	if options.Environment == "production" {
-		return slog.New(slog.NewJSONHandler(options.Writer, handlerOptions)), nil
+		return slog.New(jsonHandler(options.Writer, level)), nil
 	}
-	return slog.New(slog.NewTextHandler(options.Writer, handlerOptions)), nil
+	return slog.New(slog.NewTextHandler(options.Writer, &slog.HandlerOptions{Level: level, ReplaceAttr: redactAttr})), nil
+}
+
+// AccessLogger 仅供 HTTP 访问中间件使用；后台错误等自由文本不进入本机文件。
+func AccessLogger(console *slog.Logger, file io.Writer, level string) (*slog.Logger, error) {
+	threshold, err := parseLevel(level)
+	if err != nil {
+		return nil, err
+	}
+	return slog.New(slog.NewMultiHandler(console.Handler(), jsonHandler(file, threshold))), nil
+}
+
+func jsonHandler(writer io.Writer, level slog.Level) slog.Handler {
+	handler := slog.NewJSONHandler(writer, &slog.HandlerOptions{Level: level, ReplaceAttr: jsonAttr})
+	attrs := []slog.Attr{slog.String(serviceKey, "blog-backend")}
+	version, err := executableVersion()
+	if err != nil {
+		// 仍输出日志，采集端会拒收缺少版本的记录；不以日志可用性阻塞服务。
+		slog.New(handler).Error("无法取得 API 构建版本，日志将无法采集")
+	} else {
+		attrs = append(attrs, slog.String(versionKey, version))
+	}
+	return handler.WithAttrs(attrs)
+}
+
+func jsonAttr(groups []string, attr slog.Attr) slog.Attr {
+	if len(groups) == 0 {
+		switch attr.Key {
+		case slog.TimeKey:
+			if attr.Value.Kind() == slog.KindTime {
+				return slog.String(timestampKey, attr.Value.Time().UTC().Format("2006-01-02T15:04:05.000Z"))
+			}
+		case slog.MessageKey:
+			kind := "application"
+			if attr.Value.String() == AccessMessage {
+				kind = "access"
+			}
+			return slog.Group("", slog.String(messageKey, attr.Value.String()), slog.String(logTypeKey, kind))
+		}
+	}
+	return redactAttr(groups, attr)
 }
 
 func writerIsNil(writer io.Writer) bool {
