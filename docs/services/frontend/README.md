@@ -2,7 +2,7 @@
 
 前端源码位于仓库的 [`frontend/`](../../../frontend/) 目录，是使用 Vue 3、TypeScript、Vite、Pinia 和 Vue Router 的桌面浏览器单页应用。浏览器通过 APISIX 访问 Blog 的 HTTP API、媒体资源和 SSE 事件流。
 
-开发版已接入 [IAM 登录与本站会话](../../modules/authentication.md)，尚未切流。公开阅读不要求登录；作者界面和管理操作按实际权限开放。
+开发版已接入 [IAM 登录与本站会话](../../modules/authentication.md)，尚未部署到正式环境。公开阅读不要求登录；作者界面和管理操作按实际权限开放。
 
 ## 目录
 

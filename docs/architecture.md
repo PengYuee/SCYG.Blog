@@ -1,6 +1,6 @@
 # 项目架构
 
-浏览器经 APISIX 访问 Go Blog API，Blog 通过内部 gRPC 连接 Python Agent。开发版已接入 [IAM 登录与会话](modules/authentication.md)及[业务授权](iam-integration.md#权限定义同步与执行)，尚未切流。公开阅读和匿名 AI 搜索不依赖登录；写作台按操作权限开放。
+浏览器经 APISIX 访问 Go Blog API，Blog 通过内部 gRPC 连接 Python Agent。开发版已接入 [IAM 登录与会话](modules/authentication.md)及[业务授权](iam-integration.md#权限定义同步与执行)，尚未部署到正式环境。公开阅读和匿名 AI 搜索不依赖登录；写作台按操作权限开放。
 
 **目录**：[服务与合同](#服务与合同) · [数据与身份归属](#数据与身份归属) · [实现与验收边界](#实现与验收边界)
 
